@@ -2358,7 +2358,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1201";
+const APP_VERSION = "v1202";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -4512,8 +4512,14 @@ $('#mpFile').onchange = async e => {
 // ===== 照片變影片：幾張照片配上音樂，做成 MP4（發 Reels 或限動）=====
 // IG 音樂庫只能在 IG App 裡用，這裡用自己的音樂檔。整支影片在瀏覽器裡一格一格畫出來再壓縮，不用即時播放，所以很快。
 const SS_RATIOS = [['9:16', '9:16 直式', 1080, 1920], ['4:5', '4:5', 1080, 1350], ['1:1', '1:1 正方形', 1080, 1080]];
-const SS_FX = [['zoom', '緩慢放大'], ['still', '不動']];
-const SS_TR = [['fade', '淡入淡出'], ['slide', '滑動'], ['zoom', '放大'], ['flash', '閃白'], ['cut', '直接切']];
+const SS_FX = [['zoom', '緩慢放大'], ['out', '慢慢拉遠'], ['pan', '左右平移'], ['kb', '推近＋移動'], ['still', '不動']];
+const SS_TR = [['fade', '淡入淡出'], ['slide', '滑動'], ['up', '往上推'], ['zoom', '放大'], ['wipe', '擦去'], ['circle', '圓形展開'], ['spin', '旋轉'], ['blur', '模糊'], ['flash', '閃白'], ['black', '閃黑'], ['glitch', '故障'], ['cut', '直接切'], ['mix', '🎲 混搭']];
+const SS_MIX = ['slide', 'zoom', 'wipe', 'up', 'circle', 'spin', 'fade', 'flash'];
+// 風格（濾鏡）：f 是畫照片時的濾鏡、tint 是蓋一層顏色（soft-light）、vig 四角變暗、grain 底片顆粒
+const SS_LOOK = [['none', '原色', {}], ['vivid', '鮮豔', { f: 'saturate(1.4) contrast(1.08)' }], ['warm', '暖陽', { f: 'sepia(.2) saturate(1.25) brightness(1.03)', tint: 'rgba(255,170,80,.22)' }],
+  ['cool', '冷調', { f: 'saturate(.9) brightness(1.02)', tint: 'rgba(40,120,255,.45)' }], ['film', '電影感', { f: 'contrast(1.15) saturate(.8)', tint: 'rgba(0,120,140,.18)', vig: .55 }],
+  ['retro', '復古', { f: 'sepia(.4) contrast(1.05) saturate(.85)', vig: .4, grain: .1 }], ['bw', '黑白', { f: 'grayscale(1) contrast(1.12)', vig: .3 }], ['fresh', '清新', { f: 'brightness(1.08) saturate(.85) contrast(.92)', tint: 'rgba(200,240,230,.2)' }]];
+const ssLook = () => (SS_LOOK.find(x => x[0] === ssSet().look) || SS_LOOK[0])[2];
 const SS_LENS = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6];
 const SS_FIT = [['fit', '完整顯示'], ['fill', '填滿畫面（會裁切）']];
 const SS_MAX = 90, SS_FPS = 30;
@@ -4629,26 +4635,56 @@ function ssDrawAt(g, W, H, t) {
   if (!n) return;
   let i = plan.findIndex(x => t < x.start + x.len); if (i < 0) i = n - 1;
   const s = plan[i], u = t - s.start, nx = plan[i + 1];
+  const trOf = k => tr === 'mix' ? SS_MIX[k % SS_MIX.length] : tr;   // 混搭：每次換張用不同的轉場
+  const ti = trOf(i), look = ssLook();
   const seg = () => { ssDrawSlide(g, W, H, s.m, u / s.len, i, 1); if (s.card) ssDrawCard(g, W, H, s.card, u, i === 0, i === n - 1); };
-  // 轉場在這張的最後 T 秒：淡入淡出、滑動（往左推走）、放大（衝進下一張）；閃白在換張那一下；直接切沒有
-  const T = tr === 'fade' ? (reels ? 0.3 : Math.min(0.6, s.len / 3)) : Math.min(0.4, s.len / 3);
-  const a = nx && u > s.len - T ? (u - (s.len - T)) / T : 0;
-  if (!a || tr === 'cut' || tr === 'flash') seg();
-  else if (tr === 'slide') { const e = ssEaseIO(a); g.save(); g.translate(-W * e, 0); seg(); g.restore(); g.save(); g.translate(W * (1 - e), 0); ssDrawSlide(g, W, H, nx.m, 0, i + 1, 1); g.restore(); }
-  else if (tr === 'zoom') { const e = ssEaseIO(a); ssZoom(g, W, H, 1 + 0.35 * e, seg); ssZoom(g, W, H, 1.25 - 0.25 * e, () => ssDrawSlide(g, W, H, nx.m, 0, i + 1, e)); }
-  else { seg(); ssDrawSlide(g, W, H, nx.m, 0, i + 1, a); }
-  if (tr === 'flash') {
-    let d = 9; for (let k = 1; k < n; k++) d = Math.min(d, Math.abs(t - plan[k].start));
-    if (d < 0.18) { g.globalAlpha = 0.85 * (1 - d / 0.18); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  const next = (al = 1) => ssDrawSlide(g, W, H, nx.m, 0, i + 1, al);
+  // 轉場在這張的最後 T 秒；閃白、閃黑、故障在換張那一下；直接切沒有
+  const T = ti === 'fade' || ti === 'blur' ? (reels ? 0.3 : Math.min(0.6, s.len / 3)) : Math.min(0.4, s.len / 3);
+  const a = nx && u > s.len - T ? (u - (s.len - T)) / T : 0, e = ssEaseIO(a);
+  if (!a || ['cut', 'flash', 'black', 'glitch'].includes(ti)) seg();
+  else if (ti === 'slide' || ti === 'up') { const [x, y] = ti === 'up' ? [0, -H] : [-W, 0]; g.save(); g.translate(x * e, y * e); seg(); g.restore(); g.save(); g.translate(-x * (1 - e), -y * (1 - e)); next(); g.restore(); }
+  else if (ti === 'zoom') { ssZoom(g, W, H, 1 + 0.35 * e, seg); ssZoom(g, W, H, 1.25 - 0.25 * e, () => next(e)); }
+  else if (ti === 'spin') { ssZoom(g, W, H, 1 + 0.5 * e, seg, 0.35 * e); ssZoom(g, W, H, 1.4 - 0.4 * e, () => next(e), -0.35 * (1 - e)); }
+  else if (ti === 'wipe' || ti === 'circle') {
+    seg(); g.save(); g.beginPath();
+    if (ti === 'wipe') g.rect(W * (1 - e), 0, W * e + 1, H); else g.arc(W / 2, H / 2, Math.hypot(W, H) / 2 * e, 0, Math.PI * 2);
+    g.clip(); next(); g.restore();
   }
+  else if (ti === 'blur') { ssBlur = a; seg(); ssBlur = 1 - a; next(a); ssBlur = 0; }
+  else { seg(); next(a); }
+  // 換張那一下：找最近的換張點，看那次用什麼轉場
+  let d = 9, bk = 0; for (let k = 1; k < n; k++) { const dd = Math.abs(t - plan[k].start); if (dd < d) { d = dd; bk = k; } }
+  const bt = bk ? trOf(bk - 1) : '';
+  if (bt === 'flash' && d < 0.18) { g.globalAlpha = 0.85 * (1 - d / 0.18); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  if (bt === 'black' && d < 0.25) { g.globalAlpha = 1 - d / 0.25; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  if (bt === 'glitch' && d < 0.15) ssGlitch(g, (1 - d / 0.15), Math.floor(t * 30));
+  // 風格：四角變暗、底片顆粒
+  if (look.vig) { const gr = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) / 2); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, `rgba(0,0,0,${look.vig * 0.3})`); gr.addColorStop(1, `rgba(0,0,0,${look.vig})`); g.fillStyle = gr; g.fillRect(0, 0, W, H); }
+  if (look.grain) ssGrain(g, W, H, look.grain, Math.floor(t * 15));
   // 最後半秒慢慢變暗（Reels 會重播，不變暗）
   const left = ssDur() - t;
   if (!reels && tr !== 'cut' && left < 0.5) { g.globalAlpha = 1 - Math.max(0, left) / 0.5; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   logoDraw(g, W, H, H > W * 1.5);
 }
+let ssBlur = 0, ssNoise = null;
+// 故障：畫面一條一條錯開，加上紅藍色偏（用畫布原本的像素做，不受縮放影響）
+function ssGlitch(g, k, seed) {
+  const cv = g.canvas, PW = cv.width, PH = cv.height; let r = seed * 9301 + 49297;
+  const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  for (let j = 0; j < 7; j++) { const y = rnd() * PH, h = PH * (0.02 + rnd() * 0.08), dx = (rnd() - 0.5) * PW * 0.12 * k; g.drawImage(cv, 0, y, PW, h, dx, y, PW, h); }
+  g.globalCompositeOperation = 'screen'; g.globalAlpha = 0.35 * k; g.drawImage(cv, PW * 0.012 * k, 0); g.fillStyle = `rgba(255,0,80,${0.12 * k})`; g.fillRect(0, 0, PW, PH);
+  g.restore();
+}
+function ssGrain(g, W, H, al, seed) {
+  if (!ssNoise) { ssNoise = document.createElement('canvas'); ssNoise.width = ssNoise.height = 256; const ng = ssNoise.getContext('2d'), im = ng.createImageData(256, 256); for (let j = 0; j < im.data.length; j += 4) { const v = Math.random() * 255; im.data[j] = im.data[j + 1] = im.data[j + 2] = v; im.data[j + 3] = 255; } ng.putImageData(im, 0, 0); }
+  g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = al; g.fillStyle = g.createPattern(ssNoise, 'repeat');
+  const ox = (seed * 73) % 256, oy = (seed * 151) % 256; g.translate(-ox, -oy); g.fillRect(0, 0, W + 256, H + 256); g.restore();
+}
 const ssEase = x => x <= 0 ? 0 : x >= 1 ? 1 : 1 - (1 - x) ** 3;
 const ssEaseIO = x => x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2;
-function ssZoom(g, W, H, z, f) { g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2); f(); g.restore(); }
+function ssZoom(g, W, H, z, f, rot = 0) { g.save(); g.translate(W / 2, H / 2); if (rot) g.rotate(rot); g.scale(z, z); g.translate(-W / 2, -H / 2); f(); g.restore(); }
 // Reels 的字：第一張一開始就看得到標題（抓住滑過的人）；其他張標題彈出來，內文一行一行跳出；最後一張加「留言告訴我」
 function ssDrawCard(g, W, H, card, u, first, last) {
   const fam = `${seFont(tcSet().font).fam}, ${STORY_FONT}`, maxW = W * 0.76, cta = '留言告訴我 👇';
@@ -4697,13 +4733,21 @@ function ssDrawCard(g, W, H, card, u, first, last) {
 function ssDrawSlide(g, W, H, m, k, i, a) {
   const { bmp, bg } = ssCtx.items[m.id], reels = !!ssCards(), fill = reels || ssSet().fit === 'fill';
   g.globalAlpha = a;
+  if ('filter' in g && ssLook().f) g.filter = ssLook().f;
   if (!fill) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(bg, -W * 0.1, -H * 0.1, W * 1.2, H * 1.2); }
   const s0 = (fill ? Math.max : Math.min)(W / bmp.width, H / bmp.height);
   k = Math.min(1, k);
-  // Reels：滿版、一直慢慢推近，左右輕輕移動
-  const z = reels ? 1.03 + 0.09 * k : ssSet().fx === 'zoom' ? (i % 2 ? 1.08 - 0.08 * k : 1 + 0.08 * k) : 1;
-  const w = bmp.width * s0 * z, h = bmp.height * s0 * z, dx = reels ? (i % 2 ? -1 : 1) * W * 0.025 * k : 0;
-  g.drawImage(bmp, (W - w) / 2 + dx, (H - h) / 2, w, h);
+  // Reels：滿版、一直慢慢推近，左右輕輕移動；照片動態：放大／拉遠／左右平移（單雙張方向相反）／推近＋移動
+  const fx = ssSet().fx, sd = i % 2 ? -1 : 1;
+  const z = reels ? 1.03 + 0.09 * k : fx === 'zoom' ? (i % 2 ? 1.08 - 0.08 * k : 1 + 0.08 * k) : fx === 'out' ? 1.12 - 0.12 * k : fx === 'pan' ? 1.12 : fx === 'kb' ? 1.04 + 0.1 * k : 1;
+  const dx = reels ? sd * W * 0.025 * k : fx === 'pan' ? sd * W * 0.05 * (2 * k - 1) : fx === 'kb' ? sd * W * 0.03 * k : 0, dy = fx === 'kb' && !reels ? -H * 0.02 * k : 0;
+  const w = bmp.width * s0 * z, h = bmp.height * s0 * z, look = ssLook();
+  // 濾鏡：風格＋模糊轉場（模糊量照畫布實際大小算，預覽和成品看起來一樣）
+  const bl = ssBlur ? ssBlur * W * 0.02 * Math.abs(g.getTransform().a) : 0;
+  if ('filter' in g) g.filter = [look.f, bl ? `blur(${bl.toFixed(1)}px)` : ''].filter(Boolean).join(' ') || 'none';
+  g.drawImage(bmp, (W - w) / 2 + dx, (H - h) / 2 + dy, w, h);
+  if ('filter' in g) g.filter = 'none';
+  if (look.tint) { g.save(); g.globalCompositeOperation = 'soft-light'; g.fillStyle = look.tint; g.fillRect(0, 0, W, H); g.restore(); }
   g.globalAlpha = 1;
 }
 function ssPreview(t) {
@@ -4773,6 +4817,8 @@ async function renderSlide() {
       <div class="chips">${SS_FX.map(([v, l]) => `<button class="chip ${st.fx === v ? 'on' : ''}" data-ssfx="${v}">${l}</button>`).join('')}</div>
       <div class="pick-label">照片放法</div>
       <div class="chips">${SS_FIT.map(([v, l]) => `<button class="chip ${st.fit === v ? 'on' : ''}" data-ssfit="${v}">${l}</button>`).join('')}</div>`}
+      <div class="pick-label">風格</div>
+      <div class="chips">${SS_LOOK.map(([v, l]) => `<button class="chip ${(st.look || 'none') === v ? 'on' : ''}" data-sslook="${v}">${l}</button>`).join('')}</div>
       <div class="pick-label">轉場</div>
       <div class="chips">${SS_TR.map(([v, l]) => `<button class="chip ${st.tr === v ? 'on' : ''}" data-sstr="${v}">${l}</button>`).join('')}</div>
       <div class="pick-label">音樂</div>
@@ -4788,8 +4834,9 @@ async function renderSlide() {
   const box = $('#ssBody');
   box.querySelectorAll('[data-ssimg]').forEach(b => b.onclick = () => { const id = b.dataset.ssimg; c.sel.has(id) ? c.sel.delete(id) : c.sel.add(id); renderSlide(); });
   box.querySelectorAll('[data-ssratio]').forEach(b => b.onclick = () => { st.ratio = b.dataset.ssratio; save(); renderSlide(); });
-  box.querySelectorAll('[data-ssfx]').forEach(b => b.onclick = () => { st.fx = b.dataset.ssfx; save(); renderSlide(); });
+  box.querySelectorAll('[data-ssfx]').forEach(b => b.onclick = () => { st.fx = b.dataset.ssfx; save(); renderSlide(); ssPlay(); });
   box.querySelectorAll('[data-ssfit]').forEach(b => b.onclick = () => { st.fit = b.dataset.ssfit; save(); renderSlide(); });
+  box.querySelectorAll('[data-sslook]').forEach(b => b.onclick = () => { st.look = b.dataset.sslook; save(); renderSlide(); });
   box.querySelectorAll('[data-sstr]').forEach(b => b.onclick = () => { st.tr = b.dataset.sstr; save(); renderSlide(); ssPlay(); });   // 換了就播給你看
   box.querySelectorAll('[data-sslen]').forEach(s => s.onchange = () => { const v = +s.value; if (v) c.lens[s.dataset.sslen] = v; else delete c.lens[s.dataset.sslen]; renderSlide(); });
   if ($('#ssBeat')) $('#ssBeat').onchange = e => { st.beat = e.target.checked; save(); renderSlide(); };
