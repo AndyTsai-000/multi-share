@@ -260,6 +260,8 @@ main { overflow: auto; min-height: 0; }
 .ss-thumbs button { width: 56px; height: 56px; padding: 0; border-radius: 8px; overflow: hidden; position: relative; border: 2px solid var(--accent); }
 .ss-thumbs button.off { border-color: var(--line); opacity: .35; }
 .ss-thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ss-th { display: flex; flex-direction: column; gap: 3px; width: 56px; }
+.ss-th select { width: 56px; padding: 1px 0; font-size: 11px; text-align: center; }
 .ss-thumbs b { position: absolute; left: 3px; top: 2px; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000; }
 .ss-range { display: flex; align-items: center; gap: 10px; }
 .ss-range input[type=range] { flex: 1; padding: 0; }
@@ -2356,7 +2358,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1128";
+const APP_VERSION = "v1201";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -4510,27 +4512,88 @@ $('#mpFile').onchange = async e => {
 // ===== 照片變影片：幾張照片配上音樂，做成 MP4（發 Reels 或限動）=====
 // IG 音樂庫只能在 IG App 裡用，這裡用自己的音樂檔。整支影片在瀏覽器裡一格一格畫出來再壓縮，不用即時播放，所以很快。
 const SS_RATIOS = [['9:16', '9:16 直式', 1080, 1920], ['4:5', '4:5', 1080, 1350], ['1:1', '1:1 正方形', 1080, 1080]];
-const SS_FX = [['zoom', '緩慢放大＋淡入淡出'], ['fade', '淡入淡出'], ['cut', '直接切換']];
+const SS_FX = [['zoom', '緩慢放大'], ['still', '不動']];
+const SS_TR = [['fade', '淡入淡出'], ['slide', '滑動'], ['zoom', '放大'], ['flash', '閃白'], ['cut', '直接切']];
+const SS_LENS = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6];
 const SS_FIT = [['fit', '完整顯示'], ['fill', '填滿畫面（會裁切）']];
 const SS_MAX = 90, SS_FPS = 30;
 let ssCtx = null;   // { p, sel:Set(id), items:{id:{bmp,bg}}, music（音樂設定）, busy, cancel, play }
 const ssPhotos = p => p.media.filter(m => !m.storyOnly && !isVideo(m));
-const ssSet = () => S.slideSet ||= { ratio: '9:16', per: 2.5, fx: 'zoom', fit: 'fit', replace: true };
+// tr 轉場、beat 跟著音樂節拍換張；舊設定的 fx（fade／cut）換成 轉場＋照片不動
+const ssSet = () => {
+  const s = S.slideSet ||= { ratio: '9:16', per: 2.5, fx: 'zoom', fit: 'fit', replace: true };
+  if (!s.tr) { s.tr = s.fx === 'cut' ? 'cut' : 'fade'; if (s.fx !== 'zoom') s.fx = 'still'; }
+  return s;
+};
 const ssSel = () => ssPhotos(ssCtx.p).filter(m => ssCtx.sel.has(m.id) && ssCtx.items[m.id]);
 const ssSize = () => SS_RATIOS.find(r => r[0] === ssSet().ratio) || SS_RATIOS[0];
 // Reels 模式（AI 圖卡做成影片）：c.cards = { 檔案 id: { title, body } }，字在影片裡一行一行跳出來，每張停的時間照字數
 const ssCards = () => ssCtx?.cards || null;
 const ssCardLen = card => Math.min(4.2, Math.max(2.4, 1.4 + [...`${card.title}${card.body}`.replace(/[【】\s]/g, '')].length * 0.075));
+// 每張的秒數：自己設的（c.lens）＞ Reels 照字數 ＞ 全部一樣；開了「對拍」就把每次換張對齊到最近的節拍
 function ssPlan() {
-  const cards = ssCards(), per = cards ? 2 : ssSet().per; let t = 0;
-  return ssSel().map(m => { const card = cards?.[m.id], len = card ? ssCardLen(card) : per, r = { m, card, start: t, len }; t += len; return r; });
+  const lens = ssCtx.lens || {}, cards = ssCards(), per = cards ? 2 : ssSet().per; let t = 0;
+  const plan = ssSel().map(m => { const card = cards?.[m.id], len = lens[m.id] || (card ? ssCardLen(card) : per), r = { m, card, start: t, len }; t += len; return r; });
+  const b = ssBeat();
+  if (b) {
+    let s = 0;
+    for (const x of plan) {
+      const min = s + Math.max(1, x.len * 0.7);
+      let e = b.phase + Math.round((s + x.len - b.phase) / b.p) * b.p;
+      while (e < min) e += b.p;
+      x.start = s; x.len = e - s; s = e;
+    }
+  }
+  return plan;
+}
+// ---- 對拍：找出音樂的節拍（每拍幾秒 p、第一拍在哪 t0）----
+const muKey = mu => mu.lib ? 'lib' + mu.lib : mu.own;
+function ssBeat() {
+  const c = ssCtx, mu = c?.music;
+  if (!mu || !ssSet().beat || !c.beat || c.beat.fail || c.beat.key !== muKey(mu)) return null;
+  const { p, t0 } = c.beat;
+  return { p, phase: (((t0 - (mu.start || 0)) % p) + p) % p };
+}
+function muBeats(buf) {
+  const R = buf.sampleRate, hop = Math.round(R / 100), d = buf.getChannelData(0), n = Math.min(Math.floor(d.length / hop), 12000);
+  // 每 10 毫秒算一次音量（低音加重），音量突然變大的地方就是可能的拍點
+  const env = new Float32Array(n); let pe = 0, lp = 0;
+  for (let i = 0; i < n; i++) {
+    let e = 0;
+    for (let j = i * hop, k = j + hop; j < k; j++) { lp += 0.1 * (d[j] - lp); e += d[j] * d[j] + 4 * lp * lp; }
+    e = Math.log(1e-6 + e); env[i] = i ? Math.max(0, e - pe) : 0; pe = e;
+  }
+  // 速度：70～180 BPM 裡最常重複的間隔（偏好 120 左右）
+  let best = -1, bl = 50;
+  for (let l = 33; l <= 86; l++) {
+    let s = 0; for (let i = 0; i + l < n; i++) s += env[i] * env[i + l];
+    const w = Math.exp(-0.5 * (Math.log2(6000 / l / 120) / 0.9) ** 2), v = s / (n - l) * w;
+    if (v > best) { best = v; bl = l; }
+  }
+  // 再細調間隔和第一拍的位置，讓拍點整首都對得上
+  let bs = -1, P = bl, ph = 0;
+  for (let p = bl - 1; p <= bl + 1; p += 0.02) for (let f = 0; f < p; f++) {
+    let s = 0; for (let x = f; x < n - 1; x += p) { const i = Math.round(x); s += env[i] + 0.5 * ((env[i - 1] || 0) + env[i + 1]); }
+    if (s > bs) { bs = s; P = p; ph = f; }
+  }
+  return { p: P / 100, t0: ph / 100 };
+}
+async function ssBeatPrep() {
+  const c = ssCtx, mu = c?.music; if (!mu || !ssSet().beat) return;
+  const key = muKey(mu);
+  if (c.beat?.key === key || c.beatBusy === key) return;
+  c.beatBusy = key; renderSlide();
+  try { const b = muBeats(await muBuffer(mu)); if (ssCtx === c) c.beat = { key, ...b }; }
+  catch (e) { if (ssCtx === c) c.beat = { key, fail: true }; toast(e.message || '這首音樂找不到節拍'); }
+  if (c.beatBusy === key) c.beatBusy = '';
+  if (ssCtx === c) renderSlide();
 }
 const ssDur = () => Math.max(3, ssPlan().reduce((a, x) => a + x.len, 0));   // Reels 最短 3 秒
 async function openSlide(p, opts = {}) {
   const ph = ssPhotos(p);
   if (!ph.length) return toast('先加入照片');
   if (opts.cards) { ssSet().ratio = '9:16'; save(); }
-  ssCtx = { p, sel: new Set(opts.only || ph.map(m => m.id)), items: {}, cards: opts.cards || null, music: S.slideMusic || null, busy: '', cancel: false, play: null };
+  ssCtx = { p, sel: new Set(opts.only || ph.map(m => m.id)), items: {}, cards: opts.cards || null, lens: {}, beat: null, beatBusy: '', music: S.slideMusic || null, busy: '', cancel: false, play: null };
   await logoReady();
   renderSlide();
   $('#ssModal').classList.add('open');
@@ -4561,21 +4624,31 @@ function closeSlide() {
 }
 // 畫第 t 秒的畫面
 function ssDrawAt(g, W, H, t) {
-  const plan = ssPlan(), n = plan.length, reels = !!ssCards(), fx = reels ? 'zoom' : ssSet().fx;
+  const plan = ssPlan(), n = plan.length, reels = !!ssCards(), tr = ssSet().tr;
   g.globalAlpha = 1; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
   if (!n) return;
   let i = plan.findIndex(x => t < x.start + x.len); if (i < 0) i = n - 1;
-  const s = plan[i], u = t - s.start;
-  ssDrawSlide(g, W, H, s.m, u / s.len, i, 1);
-  if (s.card) ssDrawCard(g, W, H, s.card, u, i === 0, i === n - 1);
-  const T = reels ? 0.3 : Math.min(0.6, s.len / 3);
-  if (fx !== 'cut' && i < n - 1 && u > s.len - T) ssDrawSlide(g, W, H, plan[i + 1].m, 0, i + 1, (u - (s.len - T)) / T);
+  const s = plan[i], u = t - s.start, nx = plan[i + 1];
+  const seg = () => { ssDrawSlide(g, W, H, s.m, u / s.len, i, 1); if (s.card) ssDrawCard(g, W, H, s.card, u, i === 0, i === n - 1); };
+  // 轉場在這張的最後 T 秒：淡入淡出、滑動（往左推走）、放大（衝進下一張）；閃白在換張那一下；直接切沒有
+  const T = tr === 'fade' ? (reels ? 0.3 : Math.min(0.6, s.len / 3)) : Math.min(0.4, s.len / 3);
+  const a = nx && u > s.len - T ? (u - (s.len - T)) / T : 0;
+  if (!a || tr === 'cut' || tr === 'flash') seg();
+  else if (tr === 'slide') { const e = ssEaseIO(a); g.save(); g.translate(-W * e, 0); seg(); g.restore(); g.save(); g.translate(W * (1 - e), 0); ssDrawSlide(g, W, H, nx.m, 0, i + 1, 1); g.restore(); }
+  else if (tr === 'zoom') { const e = ssEaseIO(a); ssZoom(g, W, H, 1 + 0.35 * e, seg); ssZoom(g, W, H, 1.25 - 0.25 * e, () => ssDrawSlide(g, W, H, nx.m, 0, i + 1, e)); }
+  else { seg(); ssDrawSlide(g, W, H, nx.m, 0, i + 1, a); }
+  if (tr === 'flash') {
+    let d = 9; for (let k = 1; k < n; k++) d = Math.min(d, Math.abs(t - plan[k].start));
+    if (d < 0.18) { g.globalAlpha = 0.85 * (1 - d / 0.18); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  }
   // 最後半秒慢慢變暗（Reels 會重播，不變暗）
   const left = ssDur() - t;
-  if (!reels && fx !== 'cut' && left < 0.5) { g.globalAlpha = 1 - Math.max(0, left) / 0.5; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  if (!reels && tr !== 'cut' && left < 0.5) { g.globalAlpha = 1 - Math.max(0, left) / 0.5; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   logoDraw(g, W, H, H > W * 1.5);
 }
 const ssEase = x => x <= 0 ? 0 : x >= 1 ? 1 : 1 - (1 - x) ** 3;
+const ssEaseIO = x => x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2;
+function ssZoom(g, W, H, z, f) { g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2); f(); g.restore(); }
 // Reels 的字：第一張一開始就看得到標題（抓住滑過的人）；其他張標題彈出來，內文一行一行跳出；最後一張加「留言告訴我」
 function ssDrawCard(g, W, H, card, u, first, last) {
   const fam = `${seFont(tcSet().font).fam}, ${STORY_FONT}`, maxW = W * 0.76, cta = '留言告訴我 👇';
@@ -4679,35 +4752,47 @@ async function renderSlide() {
   const c = ssCtx; if (!c) return;
   ssStop();
   const st = ssSet(), ph = ssPhotos(c.p), n = ssSel().length, dur = ssDur(), long = dur > SS_MAX, reels = !!c.cards;
-  const ready = ph.every(m => c.items[m.id] || !c.sel.has(m.id));
+  const ready = ph.every(m => c.items[m.id] || !c.sel.has(m.id)), plan = ssPlan();
+  // 每張下面的秒數：沒自己設就顯示實際秒數（自動／預設）
+  const lenSel = m => {
+    const x = plan.find(r => r.m === m); if (!x) return '';
+    const cur = c.lens[m.id] || 0;
+    return `<select data-sslen="${m.id}" title="這張停幾秒"><option value="" ${cur ? '' : 'selected'}>${cur ? (reels ? '自動' : '預設') : x.len.toFixed(1) + '秒'}</option>${SS_LENS.map(v => `<option value="${v}" ${cur === v ? 'selected' : ''}>${v}秒</option>`).join('')}</select>`;
+  };
   $('#ssBody').innerHTML = `<div class="ss-wrap" ${c.busy ? 'style="pointer-events:none;opacity:.5"' : ''}>
     <div class="ss-left"><canvas id="ssCanvas"></canvas>
       <div class="row"><button id="ssPlay" ${n ? '' : 'disabled'}>▶ 預覽</button><span class="hint-s" id="ssTime"></span></div></div>
     <div class="ss-right">
-      <div class="pick-label">照片 <small>點一下可以不要這張；順序跟貼文一樣，要換順序請到「編輯貼文」</small></div>
-      <div class="ss-thumbs">${ph.map((m, i) => `<button data-ssimg="${m.id}" class="${c.sel.has(m.id) ? '' : 'off'}" title="${esc(m.name)}"><img alt=""><b>${i + 1}</b></button>`).join('')}</div>
+      <div class="pick-label">照片 <small>點照片可以不要這張，下面可以改這張停幾秒；要換順序請到「編輯貼文」</small></div>
+      <div class="ss-thumbs">${ph.map((m, i) => `<div class="ss-th"><button data-ssimg="${m.id}" class="${c.sel.has(m.id) ? '' : 'off'}" title="${esc(m.name)}"><img alt=""><b>${i + 1}</b></button>${lenSel(m)}</div>`).join('')}</div>
       <div class="pick-label">尺寸</div>
       <div class="chips">${SS_RATIOS.map(([v, l]) => `<button class="chip ${st.ratio === v ? 'on' : ''}" data-ssratio="${v}">${l}</button>`).join('')}</div>
       ${reels ? `<p class="hint-s" id="ssReelsHint" style="margin:10px 0 0">已經照 Reels 排好：滿版、第一秒就看到標題、字一行一行跳出、重點字上黃色、最後一張邀大家留言。<br>這則貼文裡自己拍的照片，點一下也可以一起放進影片（真實照片通常比 AI 圖更吸引人）。</p>` : `<div class="pick-label">每張幾秒</div>
       <div class="ss-range"><input type="range" id="ssPer" min="1" max="6" step="0.5" value="${st.per}"><span id="ssPerV">${st.per} 秒</span></div>
-      <div class="pick-label">效果</div>
+      <div class="pick-label">照片動態</div>
       <div class="chips">${SS_FX.map(([v, l]) => `<button class="chip ${st.fx === v ? 'on' : ''}" data-ssfx="${v}">${l}</button>`).join('')}</div>
       <div class="pick-label">照片放法</div>
       <div class="chips">${SS_FIT.map(([v, l]) => `<button class="chip ${st.fit === v ? 'on' : ''}" data-ssfit="${v}">${l}</button>`).join('')}</div>`}
+      <div class="pick-label">轉場</div>
+      <div class="chips">${SS_TR.map(([v, l]) => `<button class="chip ${st.tr === v ? 'on' : ''}" data-sstr="${v}">${l}</button>`).join('')}</div>
       <div class="pick-label">音樂</div>
-      ${c.music ? `<div id="ssMu">${muRowHtml(c.music, { noPlay: true })}</div>` : '<button id="ssMusic">🎵 選音樂</button>'}
+      ${c.music ? `<div id="ssMu">${muRowHtml(c.music, { noPlay: true })}</div>
+      <label class="hint-s" style="display:flex;gap:6px;align-items:center;margin-top:6px;color:var(--ink)"><input type="checkbox" id="ssBeat" ${st.beat ? 'checked' : ''} style="width:auto">🥁 跟著節拍換張${c.beatBusy ? '（找節拍中⋯）' : st.beat && c.beat?.fail ? '（這首找不到節拍）' : st.beat && c.beat ? `（${Math.round(60 / c.beat.p)} BPM）` : ''}</label>` : '<button id="ssMusic">🎵 選音樂</button>'}
       <p class="hint-s" style="margin:6px 0 0">內建音樂都可以商用、不用註明出處，也可以用自己的音樂檔。按左邊「▶ 預覽」可以連音樂一起聽。</p>
       <label class="hint-s" style="display:flex;gap:6px;align-items:center;margin-top:12px;color:var(--ink)"><input type="checkbox" id="ssReplace" ${st.replace ? 'checked' : ''} style="width:auto">做好後拿掉這些照片，只發這支影片</label>
     </div></div>
     ${long ? `<p class="hint-s" style="color:var(--danger,#c0392b)">影片最長 ${SS_MAX} 秒：請少選幾張，或把每張的秒數調短。</p>` : dur > 60 ? '<p class="hint-s">超過 60 秒：發 Reels 沒問題，發限動時 IG 只會用前 60 秒。</p>' : ''}
     ${c.busy ? `<div class="ai-wait" id="ssBusy">${esc(c.busy)}</div>` : ''}
     <div class="send"><div class="nav"><button class="link" id="ssCancel">先不要</button>
-      <button class="primary" id="ssGo" ${!n || long || c.busy || !ready ? 'disabled' : ''}>🎬 做成影片（${dur.toFixed(dur % 1 ? 1 : 0)} 秒）</button></div></div>`;
+      <button class="primary" id="ssGo" ${!n || long || c.busy || c.beatBusy || !ready ? 'disabled' : ''}>🎬 做成影片（${dur.toFixed(dur % 1 ? 1 : 0)} 秒）</button></div></div>`;
   const box = $('#ssBody');
   box.querySelectorAll('[data-ssimg]').forEach(b => b.onclick = () => { const id = b.dataset.ssimg; c.sel.has(id) ? c.sel.delete(id) : c.sel.add(id); renderSlide(); });
   box.querySelectorAll('[data-ssratio]').forEach(b => b.onclick = () => { st.ratio = b.dataset.ssratio; save(); renderSlide(); });
   box.querySelectorAll('[data-ssfx]').forEach(b => b.onclick = () => { st.fx = b.dataset.ssfx; save(); renderSlide(); });
   box.querySelectorAll('[data-ssfit]').forEach(b => b.onclick = () => { st.fit = b.dataset.ssfit; save(); renderSlide(); });
+  box.querySelectorAll('[data-sstr]').forEach(b => b.onclick = () => { st.tr = b.dataset.sstr; save(); renderSlide(); ssPlay(); });   // 換了就播給你看
+  box.querySelectorAll('[data-sslen]').forEach(s => s.onchange = () => { const v = +s.value; if (v) c.lens[s.dataset.sslen] = v; else delete c.lens[s.dataset.sslen]; renderSlide(); });
+  if ($('#ssBeat')) $('#ssBeat').onchange = e => { st.beat = e.target.checked; save(); renderSlide(); };
   if ($('#ssPer')) {
     $('#ssPer').oninput = e => { st.per = +e.target.value; $('#ssPerV').textContent = st.per + ' 秒'; ssPreview(0); };
     $('#ssPer').onchange = () => { save(); renderSlide(); };
@@ -4721,6 +4806,7 @@ async function renderSlide() {
   $('#ssCancel').onclick = closeSlide;
   $('#ssGo').onclick = ssMake;
   ssPreview(0);
+  if (st.beat && c.music && !ssBeat() && !c.beatBusy) ssBeatPrep();
   for (const m of ph) {
     const img = box.querySelector(`[data-ssimg="${m.id}"] img`), u = await mediaUrl(m);
     if (img && u) img.src = u;
