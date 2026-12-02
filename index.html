@@ -496,6 +496,24 @@ h2 .mn-pop { left: auto; right: 0; }
 .cm-box textarea { min-height: 54px; font-size: 14px; }
 .cm-box .chips { gap: 6px; }
 .cm-box .chip { font-size: 12px; padding: 2px 10px; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; max-height: 52vh; overflow: auto; margin: 10px 0; }
+.lib-cell { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--hint); border: 2px solid transparent; padding: 0; cursor: pointer; display: grid; place-items: center; font-size: 26px; }
+.lib-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lib-cell.on { border-color: var(--accent); }
+.lib-cell .ck { position: absolute; right: 5px; top: 5px; width: 22px; height: 22px; border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; font-size: 13px; line-height: 22px; text-align: center; border: 2px solid #fff; }
+.lib-cell.on .ck { background: var(--accent); }
+.lib-cell .vt { position: absolute; left: 5px; bottom: 5px; font-size: 11px; background: rgba(0,0,0,.6); color: #fff; padding: 1px 6px; border-radius: 4px; }
+.eg-sec { border-top: 1px solid var(--line); padding: 12px 0 4px; }
+.eg-sec > b { display: block; margin-bottom: 8px; }
+.eg-item { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; }
+.eg-item .snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eg-pick { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; margin-top: 8px; }
+.eg-pick label { display: flex; gap: 8px; align-items: center; padding: 6px 0; font-size: 14px; cursor: pointer; }
+.eg-pick label input { width: auto; }
+.pe-cover { width: 90px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; display: block; margin-top: 6px; background: var(--hint); }
+.cm-ai { display: grid; gap: 6px; justify-items: start; }
+.cm-sug { text-align: left; font-size: 13px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--hint); color: var(--ink); cursor: pointer; width: 100%; }
+.cm-sug:hover { border-color: var(--accent); }
 .cm-emo { display: flex; flex-wrap: wrap; gap: 2px; }
 .cm-emo button { background: none; border: 0; font-size: 20px; line-height: 1; padding: 4px; border-radius: 8px; cursor: pointer; }
 .cm-emo button:hover { background: var(--line); }
@@ -869,6 +887,15 @@ aside footer button:hover { background: var(--hint); color: var(--ink); }
   <input type="file" id="mpFile" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
 </div></div>
 
+<div class="modal-bg" id="libModal"><div class="modal" style="width:min(760px,100%)">
+  <h3><span>🖼 素材庫</span> <button class="link" id="libClose">關閉</button></h3>
+  <div id="libBody"></div>
+  <input type="file" id="libFile" multiple accept="image/*,video/*" hidden>
+</div></div>
+<div class="modal-bg" id="egModal"><div class="modal" style="width:min(640px,100%)">
+  <h3><span>♻️ 常青輪播</span> <button class="link" id="egClose">關閉</button></h3>
+  <div id="egBody"></div>
+</div></div>
 <div class="modal-bg" id="insModal"><div class="modal" style="width:min(760px,100%)">
   <h3><span>📊 已發布貼文</span> <button class="link" id="insClose">關閉</button></h3>
   <div id="insBody"></div>
@@ -1401,7 +1428,7 @@ function renderEditor() {
     <div class="drop" id="drop">${IS_MOBILE ? '' : '把檔案拖到這裡，或'}<b style="color:var(--accent)">點這裡選檔案</b></div>
     <input type="file" id="file" multiple accept="image/*,video/*" hidden>
     <div class="thumbs" id="thumbs"></div>
-    <div class="tool-row media-row"><span id="aimgCard">${menuHtml('🎨 沒有圖？做一張',
+    <div class="tool-row media-row"><button class="ai-btn" id="libOpen" title="從之前用過、上傳過的照片影片挑">🖼 從素材庫挑</button><span id="aimgCard">${menuHtml('🎨 沒有圖？做一張',
       AIMG_MODES.map(([v, l]) => mnIt(`data-aimgopen="${v}"`, l, AIMG_DESC[v])).join('') + mnIt('data-tcopen', '📝 文字卡片', '把文字排成一張圖（不用 AI）'),
       `<span class="ai-left hint-s mn-foot">${aiLeftHtml()}</span>`)}</span><span class="media-tools" id="mediaTools">${mediaToolsHtml(p)}</span></div>
     ${story ? '' : `<div class="sub-sec" id="postCard">${postCardHtml(p)}</div>`}
@@ -1501,6 +1528,7 @@ function renderEditor() {
     if ($('#mfOpen')) $('#mfOpen').onclick = () => hasContent(p) ? openMf(p) : toast('先輸入文字或加入照片');
     const drop = $('#drop'), file = $('#file');
     drop.onclick = () => file.click();
+    if ($('#libOpen')) $('#libOpen').onclick = () => openLib(p);
     file.onchange = () => { const list = [...file.files]; file.value = ''; addFiles(p, list); };
     drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
     drop.ondragleave = () => drop.classList.remove('over');
@@ -1599,14 +1627,15 @@ function renderHome() {
   $('#editor').innerHTML = `<div class="home">
     <div class="home-head"><h2>貼文總覽</h2><span class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="primary" id="homeNew">＋ 新增貼文</button><button class="soft" id="homeNewStory">＋ 新增限動</button></span></div>
     <div class="home-tools">
-      <div class="ht-group"><span class="ht-label">做內容</span><div class="ht-row"><button id="homeIdeas"><i>💡</i>靈感暫存${(S.ideas || []).length ? `<small>${S.ideas.length}</small>` : ''}</button><button id="homeBk"><i>📦</i>一次排多則</button></div></div>
-      <div class="ht-group"><span class="ht-label">看成效</span><div class="ht-row"><button data-hins="ins"><i>📊</i>成效報表</button><button id="homeReport"><i>📄</i>每月報告</button><button data-hins="cm"><i>💬</i>留言</button></div></div>
+      <div class="ht-group"><span class="ht-label">做內容</span><div class="ht-row"><button id="homeIdeas"><i>💡</i>靈感暫存${(S.ideas || []).length ? `<small>${S.ideas.length}</small>` : ''}</button><button id="homeBk"><i>📦</i>一次排多則</button><button id="homeLib"><i>🖼</i>素材庫${(S.lib || []).length ? `<small>${S.lib.length}</small>` : ''}</button><button id="homeEg"><i>♻️</i>常青輪播${S.eg?.on ? '<small>開</small>' : ''}</button></div></div>
+      <div class="ht-group"><span class="ht-label">看成效</span><div class="ht-row"><button data-hins="ins"><i>📊</i>成效報表</button><button id="homeReport"><i>📄</i>每月報告</button><button data-hins="cm"><i>💬</i>留言${cmTotal() ? `<small>${cmTotal()}</small>` : ''}</button></div></div>
       <div class="ht-group"><span class="ht-label">整理</span><div class="ht-row"><button data-hins="mg"><i>🗂</i>刪除已發布</button><button id="homeClear" ${S.posts.length ? '' : 'disabled'}><i>🧹</i>整理清單</button></div></div>
     </div>
     <div class="home-tabs"><button class="chip ${cal ? '' : 'on'}" data-hview="list">📋 清單</button><button class="chip ${cal ? 'on' : ''}" data-hview="cal">📅 月曆</button>
       <span class="grow"></span>${S.slots?.length ? `<span class="hint-s">📌 下一個固定時段：${esc(fmtTime(nextSlots(1)[0]))}</span>` : ''}</div>
     ${lr ? `<div class="card home-ok"><h2>${esc(lr.title)} <button class="link" id="homeOkClose">知道了</button></h2>
       <p style="margin:0">${esc(lr.text)}</p><p class="hint-s" style="margin:6px 0 0">已經送到伺服器了，網頁和電腦都可以關掉。發送結果會顯示在左邊「⏰ 已排程」那則貼文上。</p></div>` : ''}
+    ${cmNewHtml()}
     ${fails.length ? `<div class="card home-warn"><h2>❌ 自動發有問題 <small>${fails.length} 則，點進去看原因</small> <button class="link" id="homeFailOk">知道了</button></h2>${fails.map(p => item(p)).join('')}</div>` : ''}
     ${cal ? calHtml() : `
     ${un.length ? `<div class="card home-warn"><h2>⚠️ 未排程 <small>${un.length} 則還沒排好、也還沒發出去</small></h2>${un.map(p => item(p)).join('')}</div>` : ''}
@@ -1619,6 +1648,10 @@ function renderHome() {
   $('#homeNewStory').onclick = () => newPost({ kind: 'story' });
   $('#homeIdeas').onclick = openIdeas;
   $('#homeBk').onclick = openBk;
+  $('#homeLib').onclick = () => openLib();
+  $('#homeEg').onclick = openEg;
+  if ($('#homeCmOk')) $('#homeCmOk').onclick = () => { Object.keys(cmNew).forEach(cmMarkSeen); renderHome(); };
+  $('#editor').querySelectorAll('[data-cmgo]').forEach(b => b.onclick = () => { S.insAcc = b.dataset.cmgo; save(); openIns('cm'); });
   $('#homeReport').onclick = () => openReport();
   if ($('#homeOkClose')) $('#homeOkClose').onclick = () => { S.lastResult = null; save(); renderHome(); };
   if ($('#homeFailOk')) $('#homeFailOk').onclick = () => { S.posts.forEach(p => { p.failNew = false; }); save(); renderHome(); };
@@ -1703,6 +1736,7 @@ async function addFiles(p, files, extra) {
   }
   save(); renderThumbs(); renderBar(); renderList();
   if (active() === p) { renderEditorSettings(p); refreshStepper(p); }
+  libAdd(files).catch(() => {});
 }
 
 function renderBar() {
@@ -2361,7 +2395,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1203";
+const APP_VERSION = "v1204";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -2517,6 +2551,10 @@ async function sendAuto(p, opts, storyBlobs, onMsg, quiet = false) {
       if (!blob) throw new Error(`找不到「${m.name}」，請重新加入`);
       media.push(isVideo(m) ? await uploadMedia(blob, videoType(m, blob)) : await uploadMedia(await peExportImage(p, m), 'image/jpeg'));
     }
+    // Reels 用照片當封面：一起上傳，伺服器用 cover_url
+    let coverKey = '';
+    const coverId = needMain && opts.some(o => o.platform === 'ig' && o.kind === 'post') && peIgExtra(p).reel && p.postEdit?.reel?.cover;
+    if (coverId) { const cb = await mediaBlob({ id: coverId }); if (cb) coverKey = (await uploadMedia(await toJpeg(cb), 'image/jpeg')).key; }
     const storyMedia = [];
     if (storyBlobs) for (const [i, b] of storyBlobs.entries()) {
       tick();
@@ -2527,7 +2565,7 @@ async function sendAuto(p, opts, storyBlobs, onMsg, quiet = false) {
     const mentions = storyMentions(p), hasMention = mentions.some(x => x.length);
     const ownText = o => !isStory(o) && textKey(p, o.platform) !== 'main' ? { text: fullText(p, o.platform) } : {};
     const targets = opts.map(o => isStory(o) && storyMedia.length ? { account: o.account, kind: o.kind, media: storyMedia, ...(hasMention ? { ig: { tags: mentions } } : {}) }
-      : o.platform === 'ig' && o.kind === 'post' ? { account: o.account, kind: o.kind, ...(igCaption(p) !== fullText(p, 'ig') ? { text: igCaption(p) } : ownText(o)), ...(igFirstText(p) ? { first: igFirstText(p) } : {}), ig: { ...igPayload(p), ...peIgExtra(p) } }
+      : o.platform === 'ig' && o.kind === 'post' ? { account: o.account, kind: o.kind, ...(igCaption(p) !== fullText(p, 'ig') ? { text: igCaption(p) } : ownText(o)), ...(igFirstText(p) ? { first: igFirstText(p) } : {}), ig: { ...igPayload(p), ...peIgExtraCover(p, coverKey) } }
       : { account: o.account, kind: o.kind, ...(o.platform === 'threads' && (thParts(p).length > 1 || thBody(p) !== fullText(p, 'threads')) ? { text: thParts(p)[0], ...(thParts(p).length > 1 ? { thread: thParts(p).slice(1) } : {}) } : ownText(o)), ...(o.platform === 'threads' && p.thTopic ? { topic: p.thTopic } : {}) });
     const r = await apiCall('/api/posts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, media, targets, run_at: p.time && !late ? new Date(p.time).getTime() : Date.now() }) });
@@ -3721,6 +3759,12 @@ function peIgExtra(p) {
   return out;
 }
 
+function peIgExtraCover(p, coverKey) {
+  const out = peIgExtra(p);
+  if (coverKey && out.reel) out.reel.cover = coverKey;
+  return out;
+}
+
 // ---- 視窗 ----
 let peCtx = null;   // { p, i（第幾張貼文照片）, hist: { stack, redo }, histT }
 function openPostEditor(p, focus) {
@@ -3791,7 +3835,10 @@ async function renderPostEditor() {
           <div class="se-sec" style="border:0;margin:0;padding:0"><b>影片${single ? '（會發成 Reels）' : ''}</b>
             ${single ? `
             <div class="se-row"><span>封面</span><input type="range" id="peThumb" min="0" max="60" step="0.1" value="${pe.reel.thumb || 0}"><span class="hint-s" id="peThumbT">${(pe.reel.thumb || 0).toFixed(1)} 秒</span></div>
-            <p class="hint-s" style="margin:4px 0 0">拉到想當封面的畫面。</p>
+            <p class="hint-s" style="margin:4px 0 0">${pe.reel.cover ? '已經用照片當封面，滑桿不會用到。' : '拉到想當封面的畫面。'}</p>
+            <div class="se-row" style="margin-top:8px"><span>或用照片</span><button class="ai-btn" id="peCover">${pe.reel.cover ? '🖼 換一張' : '🖼 選照片當封面'}</button>${pe.reel.cover ? '<button class="link" id="peCoverX">✕ 不用照片</button>' : ''}<input type="file" id="peCoverFile" accept="image/*" hidden></div>
+            ${pe.reel.cover ? '<img class="pe-cover" id="peCoverImg" alt="封面">' : ''}
+            <p class="hint-s" style="margin:4px 0 0">照片封面只有全自動發才會用；手動發請在 IG App 選封面。</p>
             <label class="field" for="peAudio" style="margin-top:10px">音訊名稱（選填，只能改一次）</label>
             <input id="peAudio" maxlength="100" placeholder="例如：秋季新品 原創音訊" value="${esc(pe.reel.audio || '')}">
             <label class="row" style="gap:8px;margin-top:10px;font-size:14px;cursor:pointer"><input type="checkbox" id="peFeed" style="width:auto" ${pe.reel.feed !== false ? 'checked' : ''}> 也顯示在個人檔案的貼文（動態）</label>`
@@ -3866,6 +3913,16 @@ async function renderPostEditor() {
     ctx.video = v;
     if ($('#peThumb')) $('#peThumb').oninput = e => { pe.reel.thumb = +e.target.value; v.currentTime = pe.reel.thumb; $('#peThumbT').textContent = pe.reel.thumb.toFixed(1) + ' 秒'; peBump(1); };
     if ($('#peAudio')) $('#peAudio').oninput = e => { pe.reel.audio = e.target.value; peBump(1); };
+    if ($('#peCover')) $('#peCover').onclick = () => $('#peCoverFile').click();
+    if ($('#peCoverFile')) $('#peCoverFile').onchange = async e => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f || !/^image\//.test(f.type)) return;
+      const id = 'cover_' + uid(); blobs[id] = f;
+      if (dbOk) await DB.put('media', id, f).catch(() => {});
+      pe.reel.cover = id; peBump(); renderPostEditor();
+    };
+    if ($('#peCoverX')) $('#peCoverX').onclick = () => { delete pe.reel.cover; peBump(); renderPostEditor(); };
+    if ($('#peCoverImg')) mediaUrl({ id: pe.reel.cover }).then(u => { if ($('#peCoverImg')) $('#peCoverImg').src = u; });
     if ($('#peFeed')) $('#peFeed').onchange = e => { pe.reel.feed = e.target.checked; peBump(); };
     const pickMu = () => openMusicPicker(mu => { if (peCtx !== ctx) return; it.music = { vol: it.music?.vol ?? 1, origVol: it.music?.origVol ?? 0.3, ...mu, start: 0 }; peBump(); renderPostEditor(); });
     if ($('#peMusicAdd')) $('#peMusicAdd').onclick = pickMu;
@@ -6214,7 +6271,7 @@ async function insLoad(force) {
   c.busy = true; c.err = ''; renderIns();
   try {
     const data = await apiCall(`/api/${tab !== 'cm' ? 'insights' : 'comments'}?account=${encodeURIComponent(acc)}`);
-    if (tab !== 'cm') { (S.insCache ||= {})[acc] = { at: Date.now(), data }; save(); } else cmCache[acc] = { at: Date.now(), data };
+    if (tab !== 'cm') { (S.insCache ||= {})[acc] = { at: Date.now(), data }; save(); } else { cmCache[acc] = { at: Date.now(), data }; cmMarkSeen(acc); }
     if (insCtx === c && c.acc === acc) c.need = !!data.needScope;
   } catch (e) {
     if (insCtx === c) { c.err = e.message; c.need = e.need === 'scope'; }
@@ -6262,7 +6319,7 @@ function renderIns() {
   if ($('#insLink')) $('#insLink').onclick = () => { closeIns(); openAuto(); };
   if ($('#insRefresh')) $('#insRefresh').onclick = () => insLoad(true);
   if ($('#insRep')) $('#insRep').onclick = () => { const a = c.acc; closeIns(); openReport(a); };
-  if (c.tab === 'ins') insBind(acc); else if (c.tab === 'mg') mgBind(acc); else cmBind(acc);
+  if (c.tab === 'ins') insBind(acc); else if (c.tab === 'mg') mgBind(acc); else { cmBind(acc); if (cmNew[acc.id]) cmMarkSeen(acc.id); }
 }
 // 每週成效摘要：最近 7 天發的貼文跟再前 7 天比；AI 給下週建議（算 1 次）
 function insWeek(ps) {
@@ -6661,6 +6718,9 @@ function cmHtml(acc) {
       <div class="cm-on">在 ${x.media.permalink ? `<a href="${esc(x.media.permalink)}" target="_blank" rel="noopener">「${esc(x.media.text || '貼文')}」</a>` : `「${esc(x.media.text || '貼文')}」`}</div>
       ${x.replies.map(r => `<div class="cm-rep ${r.mine ? 'mine' : ''}"><b>@${esc(r.username)}</b> ${esc(r.text)}</div>`).join('')}
       ${c.open === x.id ? `<div class="cm-box"><textarea data-cmtext="${x.id}" placeholder="回覆 @${esc(x.username)}⋯"></textarea>
+        <div class="cm-ai"><button class="ai-btn" data-cmai="${x.id}" ${c.ai?.[x.id]?.busy ? 'disabled' : ''}>${c.ai?.[x.id]?.busy ? '✨ AI 想回覆中⋯' : c.ai?.[x.id]?.list ? '🔄 再想 3 句' : '✨ AI 幫我想回覆'}</button>
+          ${(c.ai?.[x.id]?.list || []).map((v, i) => `<button class="cm-sug" data-cmsug="${i}">${esc(v)}</button>`).join('')}
+          ${c.ai?.[x.id]?.err ? `<span class="err" style="margin:0">${esc(c.ai[x.id].err)}</span>` : ''}</div>
         <div class="cm-emo">${CM_EMO.map(e => `<button type="button" data-cmemo="${e}">${e}</button>`).join('')}</div>
         <div class="chips">${quick.map((q, i) => `<button class="chip" data-cmq="${i}">${esc(q)}</button>`).join('')}<button class="link" data-cmeditq style="padding:0 4px">✏️ 常用回覆</button></div>
         ${c.editQuick ? `<textarea id="cmQuick" style="min-height:70px">${esc(quick.join('\n'))}</textarea><div class="row" style="justify-content:flex-end"><button id="cmQuickSave">儲存常用回覆</button></div>` : ''}
@@ -6676,6 +6736,22 @@ function cmBind(acc) {
   box.querySelectorAll('[data-cmclose]').forEach(b => b.onclick = () => { c.open = null; c.editQuick = false; renderIns(); });
   const ta = box.querySelector('[data-cmtext]');
   box.querySelectorAll('[data-cmq]').forEach(b => b.onclick = () => { const q = (S.quickReplies || QUICK_DEF)[+b.dataset.cmq]; ta.value = ta.value.trim() ? ta.value.trimEnd() + ' ' + q : q; ta.focus(); });
+  box.querySelectorAll('[data-cmai]').forEach(b => b.onclick = async () => {
+    const x = d.items.find(i => i.id === b.dataset.cmai), a = (c.ai ||= {})[x.id] ||= {}, keep = ta?.value;
+    a.busy = true; a.err = ''; renderIns(); const t1 = box.querySelector('[data-cmtext]'); if (t1 && keep) t1.value = keep;
+    try {
+      const r = await fetch(API + '/ai/reply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comment: x.text, post: x.media?.text || '', username: x.username, platform: acc.platform, brand: S.brand || '', avoid: a.list || [] }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || '連不上 AI');
+      a.list = j.versions;
+      logRemote('trace', 'AI 回覆留言');
+    } catch (e) { a.err = e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message; }
+    a.busy = false;
+    if (insCtx !== c) return;
+    const now = box.querySelector('[data-cmtext]')?.value; renderIns(); const t2 = box.querySelector('[data-cmtext]'); if (t2 && now) t2.value = now;
+  });
+  box.querySelectorAll('[data-cmsug]').forEach(b => b.onclick = () => { ta.value = b.textContent; ta.focus(); });
   box.querySelectorAll('[data-cmemo]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => { const e = b.dataset.cmemo, i = ta.selectionStart ?? ta.value.length, j = ta.selectionEnd ?? i; ta.value = ta.value.slice(0, i) + e + ta.value.slice(j); ta.focus(); ta.selectionStart = ta.selectionEnd = i + e.length; }; });
   box.querySelectorAll('[data-cmeditq]').forEach(b => b.onclick = () => { const keep = ta?.value; c.editQuick = !c.editQuick; renderIns(); const t2 = box.querySelector('[data-cmtext]'); if (t2 && keep) t2.value = keep; });
   if ($('#cmQuickSave')) $('#cmQuickSave').onclick = () => {
@@ -6700,6 +6776,208 @@ function cmBind(acc) {
       b.disabled = false; b.textContent = '送出回覆';
     }
   });
+}
+
+// ===== 新留言提醒：網頁開著時每 20 分鐘看一次有開「成效和留言」的帳號 =====
+// S.cmSeen[帳號 id][貼文 id] = 上次看過時的留言數；比上次多的就是新留言（IG 的數字含開發模式看不到的留言）
+const cmNew = {};   // 帳號 id → { n, posts: [{ id, text, permalink, add }] }
+let cmPolling = false;
+const cmTotal = () => Object.values(cmNew).reduce((s, x) => s + (x?.n || 0), 0);
+async function cmPoll(force) {
+  if (!session || cmPolling) return;
+  cmPolling = true;
+  const before = cmTotal();
+  try {
+    for (const acc of autoAccounts) {
+      if (!S.more?.[acc.platform]) continue;
+      const cached = cmCache[acc.id];
+      if (force || !cached || Date.now() - cached.at > 19 * 60e3) {
+        try { cmCache[acc.id] = { at: Date.now(), data: await apiCall('/api/comments?account=' + encodeURIComponent(acc.id)) }; } catch { continue; }
+      }
+      cmCount(acc.id);
+    }
+  } finally { cmPolling = false; }
+  const n = cmTotal();
+  if (n > before) {
+    try { if (document.hidden && Notification.permission === 'granted') new Notification('社群管家：有 ' + n + ' 則新留言', { body: cmNewList().map(x => x.text || '貼文').slice(0, 3).join('、') }); } catch {}
+  }
+  if (n !== before && !active() && !$('#editor .home')?.contains(document.activeElement)) renderHome();
+}
+function cmCount(accId) {
+  const d = cmCache[accId]?.data; if (!d?.counts) return;
+  const seen = (S.cmSeen ||= {})[accId];
+  if (!seen) { cmMarkSeen(accId); return; }   // 第一次：現在的都算看過了
+  const posts = d.counts.map(x => ({ ...x, add: x.n - (seen[x.id] ?? 0) })).filter(x => x.add > 0);
+  const n = posts.reduce((s, x) => s + x.add, 0);
+  cmNew[accId] = n ? { n, posts } : null;
+}
+function cmMarkSeen(accId) {
+  const d = cmCache[accId]?.data; if (!d?.counts) return;
+  (S.cmSeen ||= {})[accId] = { ...(S.cmSeen[accId] || {}), ...Object.fromEntries(d.counts.map(x => [x.id, x.n])) };
+  cmNew[accId] = null; save();
+}
+const cmNewList = () => Object.entries(cmNew).flatMap(([acc, x]) => (x?.posts || []).map(pp => ({ ...pp, acc })));
+function cmNewHtml() {
+  const n = cmTotal(); if (!n) return '';
+  return `<div class="card home-warn"><h2>💬 有 ${n} 則新留言 <small>點「去看」回覆</small> <button class="link" id="homeCmOk">知道了</button></h2>
+    ${cmNewList().map(x => { const a = autoAccounts.find(y => y.id === x.acc);
+      return `<div class="hol-row"><b>${a?.platform === 'threads' ? 'Threads' : 'IG'}「${esc(x.text || '貼文')}」</b><span class="pill ask">+${x.add}</span><button class="link" data-cmgo="${x.acc}" style="color:var(--accent);white-space:nowrap">去看 →</button></div>`; }).join('')}</div>`;
+}
+
+// ===== 素材庫：加進貼文的照片影片自動收進來，之後做新貼文可以直接挑 =====
+// S.lib = [{ id, name, type, size, at }]；檔案存在 IndexedDB 的 media（id 以 lib_ 開頭）
+const LIB_MAX = 300, LIB_VIDEO_MAX = 60 * 1024 * 1024;
+let libCtx = null;   // { p（從哪則貼文打開，可以是 null）, sel: Set, filter }
+const libKey = (name, size) => name + '|' + size;
+async function libAdd(files) {
+  S.lib ||= [];
+  const have = new Set(S.lib.map(x => libKey(x.name, x.size)));
+  let n = 0;
+  for (const f of files) {
+    if (!/^(image|video)\//.test(f.type) || (/^video\//.test(f.type) && f.size > LIB_VIDEO_MAX) || have.has(libKey(f.name, f.size))) continue;
+    const m = { id: 'lib_' + uid(), name: f.name || '素材', type: f.type, size: f.size, at: Date.now() };
+    if (dbOk) { try { await DB.put('media', m.id, f); } catch { continue; } }
+    blobs[m.id] = f; S.lib.unshift(m); have.add(libKey(m.name, m.size)); n++;
+  }
+  while (S.lib.length > LIB_MAX) dropMedia(S.lib.pop());
+  if (n) save();
+  return n;
+}
+function openLib(p = null) {
+  closeMenu(); libCtx = { p, sel: new Set(), filter: 'all' };
+  $('#libModal').classList.add('open'); renderLib();
+}
+function closeLib() { libCtx = null; $('#libModal').classList.remove('open'); }
+$('#libClose').onclick = closeLib;
+$('#libFile').onchange = async () => { const list = [...$('#libFile').files]; $('#libFile').value = ''; const n = await libAdd(list); toast(n ? `收進素材庫 ${n} 個` : '素材庫裡已經有了'); if (libCtx) renderLib(); };
+function renderLib() {
+  const c = libCtx; if (!c) return;
+  const all = S.lib || [], list = all.filter(m => c.filter === 'all' || (c.filter === 'video') === isVideo(m)), k = c.sel.size;
+  const vids = all.filter(isVideo).length, mb = all.reduce((s, m) => s + (m.size || 0), 0) / 1048576;
+  $('#libBody').innerHTML = `
+    <div class="row" style="gap:6px;flex-wrap:wrap"><button class="chip ${c.filter === 'all' ? 'on' : ''}" data-libf="all">全部 ${all.length}</button><button class="chip ${c.filter === 'img' ? 'on' : ''}" data-libf="img">照片 ${all.length - vids}</button><button class="chip ${c.filter === 'video' ? 'on' : ''}" data-libf="video">影片 ${vids}</button>
+      <span class="grow"></span><button class="ai-btn" id="libUp">＋ 上傳到素材庫</button></div>
+    ${list.length ? `<div class="lib-grid">${list.map(m => `<button class="lib-cell ${c.sel.has(m.id) ? 'on' : ''}" data-lib="${m.id}" title="${esc(m.name)}"><span data-lt="${m.id}">${listThumbs[m.id] ? `<img src="${listThumbs[m.id]}" alt="">` : ltIcon(m)}</span><span class="ck">${c.sel.has(m.id) ? '✓' : ''}</span>${isVideo(m) ? '<span class="vt">影片</span>' : ''}</button>`).join('')}</div>`
+      : `<p class="empty">${all.length ? '這一類還沒有素材。' : '還沒有素材。加進貼文的照片影片會自動收進來，也可以按「＋ 上傳到素材庫」。'}</p>`}
+    <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">
+      ${k ? `<button class="link" id="libNone">取消選取</button><button class="danger" id="libDel">刪除（${k}）</button>` : ''}
+      ${c.p ? `<button class="primary" id="libUse" ${k ? '' : 'disabled'}>加入這則貼文${k ? `（${k}）` : ''}</button>` : `<button class="primary" id="libNew" ${k ? '' : 'disabled'}>用選的做新貼文${k ? `（${k}）` : ''}</button>`}</div>
+    <p class="hint-s" style="margin:8px 0 0">加進貼文的照片影片會自動收進來（影片 60MB 以下）。只存在這台裝置的瀏覽器，共 ${mb.toFixed(mb < 10 ? 1 : 0)} MB；最多留 ${LIB_MAX} 個，太多時最舊的會先清掉。</p>`;
+  list.forEach(m => { if (!(m.id in listThumbs)) { listThumbs[m.id] = null; ltQueue = ltQueue.then(() => ltMake(m)); } });
+  const box = $('#libBody');
+  box.querySelectorAll('[data-libf]').forEach(b => b.onclick = () => { c.filter = b.dataset.libf; renderLib(); });
+  box.querySelectorAll('[data-lib]').forEach(b => b.onclick = () => { const id = b.dataset.lib; c.sel.has(id) ? c.sel.delete(id) : c.sel.add(id); renderLib(); });
+  $('#libUp').onclick = () => $('#libFile').click();
+  if ($('#libNone')) $('#libNone').onclick = () => { c.sel.clear(); renderLib(); };
+  if ($('#libDel')) $('#libDel').onclick = () => {
+    if (!confirm(`從素材庫刪除 ${k} 個？\n\n已經加進貼文的不受影響。`)) return;
+    S.lib.filter(m => c.sel.has(m.id)).forEach(dropMedia);
+    S.lib = S.lib.filter(m => !c.sel.has(m.id)); c.sel.clear(); save(); renderLib();
+  };
+  const files = async () => { const out = []; for (const m of all.filter(x => c.sel.has(x.id))) { const b = await mediaBlob(m); if (b) out.push(new File([b], m.name, { type: m.type })); } return out; };
+  if ($('#libUse')) $('#libUse').onclick = async () => { const p = c.p, f = await files(); closeLib(); await addFiles(p, f); toast(`加入 ${f.length} 個`); };
+  if ($('#libNew')) $('#libNew').onclick = async () => { const f = await files(); closeLib(); const p = newPost(); await addFiles(p, f); };
+}
+
+// ===== 常青輪播：不會過時的貼文照順序輪流再發，自己選發到哪些社群 =====
+// S.eg = { on, items: [貼文 id], every（天）, hm, auto: [全自動選項 key], targets: [半自動對象 id], rewrite, idx, last（上次排的時間）}
+// 網頁打開時先排好接下來 2 次（全自動直接送到伺服器；半自動時間到提醒）
+const EG_AHEAD = 2, EG_EVERY = [[7, '每週'], [14, '每兩週'], [30, '每個月']];
+let egBusy = false, egShowPick = false;
+const egCfg = () => (S.eg ||= { on: false, items: [], every: 14, hm: bestHm() || '20:00', auto: [], targets: [], rewrite: true, idx: 0, last: null });
+const egAutoOpts = () => autoOptions().filter(o => !isStory(o));
+const egManual = () => S.targets.filter(t => !/story$/.test(t.type));
+const egSrc = () => egCfg().items.map(id => S.posts.find(p => p.id === id)).filter(Boolean);
+const egUpcoming = () => S.posts.filter(p => p.egCopy && p.time && new Date(p.time) > Date.now() && !listStatus(p).finished).sort(bySched);
+function egNextTime() {
+  const g = egCfg(), [h, mi] = (g.hm || '20:00').split(':').map(Number), min = Date.now() + 60 * 60e3;
+  let d = null;
+  if (g.last) { d = new Date(g.last); d.setDate(d.getDate() + g.every); d.setHours(h, mi, 0, 0); }
+  if (!d || d.getTime() < min) { d = new Date(); d.setHours(h, mi, 0, 0); if (d.getTime() < min) d.setDate(d.getDate() + 1); }
+  return localInput(d);
+}
+async function egTick() {
+  const g = egCfg();
+  if (!g.on || egBusy) return;
+  g.items = g.items.filter(id => S.posts.some(p => p.id === id));
+  const opts = egAutoOpts().filter(o => g.auto.includes(o.key)), tgs = egManual().filter(t => g.targets.includes(t.id));
+  if (!g.items.length || !(opts.length || tgs.length)) return;
+  egBusy = true;
+  const failed = [];
+  try {
+    for (let k = 0; k < EG_AHEAD && new Set(egUpcoming().map(p => p.time)).size < EG_AHEAD; k++) {
+      const src = egSrc()[g.idx % g.items.length], time = egNextTime();
+      if (!src) break;
+      let text = src.text;
+      if (g.rewrite && text.trim()) {
+        try {
+          const r = await fetch(API + '/ai/rewrite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.text) text = j.text;
+        } catch {}
+      }
+      const base = { time, step: 3, egCopy: true, text };
+      const ao = opts.filter(o => !(o.platform === 'ig' && !postMedia(src).length));
+      if (ao.length) {
+        const p = await dupPost(src, '♻️ 常青', { ...base, mode: 'auto', auto: ao.map(o => o.key), targets: [] }, true);
+        try { await sendAuto(p, ao, null, null, true); }
+        catch (e) { p.failNew = true; failed.push(e.message); }
+      }
+      if (tgs.length) await dupPost(src, '♻️ 常青', { ...base, mode: 'manual', auto: [], targets: tgs.map(t => t.id) }, true);
+      g.last = time; g.idx = (g.idx + 1) % g.items.length;
+      save();
+    }
+  } finally { egBusy = false; }
+  save(); renderAll();
+  if (failed.length) toast('♻️ 常青輪播有一則自動發沒送出：' + failed[0]);
+  if ($('#egModal').classList.contains('open')) renderEg();
+}
+function openEg() { closeMenu(); egCfg(); egShowPick = !S.eg.items.length; $('#egModal').classList.add('open'); renderEg(); }
+$('#egClose').onclick = () => { $('#egModal').classList.remove('open'); egTick(); };
+function renderEg() {
+  const g = egCfg(), src = egSrc(), up = egUpcoming(), ao = egAutoOpts(), mt = egManual();
+  const cand = S.posts.filter(p => p.kind !== 'story' && !p.egCopy && hasContent(p) && !g.items.includes(p.id))
+    .sort((a, b) => (listStatus(b).finished ? 1 : 0) - (listStatus(a).finished ? 1 : 0) || (b.publishedAt || 0) - (a.publishedAt || 0));
+  const ready = src.length && (g.auto.some(k => ao.some(o => o.key === k)) || g.targets.some(id => mt.some(t => t.id === id)));
+  $('#egBody').innerHTML = `
+    <p class="hint-s" style="margin:0 0 10px">把不會過時的貼文（作品、介紹、常見問題⋯）放進來，網站照順序輪流再發，每次一則。</p>
+    <label class="row" style="gap:8px;font-weight:600;cursor:pointer;margin-bottom:8px"><input type="checkbox" id="egOn" style="width:auto" ${g.on ? 'checked' : ''}> 啟用常青輪播</label>
+    ${g.on && !ready ? '<p class="warn-line" style="margin:0 0 8px">還要加貼文、選發到哪裡，才會開始排。</p>' : ''}
+    <div class="eg-sec"><b>① 輪播哪些貼文 <small class="hint-s">${src.length} 則，照這個順序</small></b>
+      ${src.map((p, i) => `<div class="eg-item"><span class="hint-s">${i + 1}.</span><span class="snip">${esc(postSnip(p))}</span>${i === g.idx % Math.max(1, src.length) ? '<span class="pill">下一則</span>' : ''}<button class="link" data-egx="${p.id}" title="移出輪播">✕</button></div>`).join('') || '<p class="hint-s" style="margin:0">還沒有貼文。</p>'}
+      <button class="link" id="egPickBtn" style="color:var(--accent);padding:4px 0">${egShowPick ? '收起來' : '＋ 加入貼文'}</button>
+      ${egShowPick ? `<div class="eg-pick">${cand.map(p => `<label><input type="checkbox" data-egadd="${p.id}"><span class="snip">${esc(postSnip(p))}</span>${listStatus(p).finished ? '<span class="pill done">已發布</span>' : ''}</label>`).join('') || '<p class="hint-s">沒有其他貼文可以加。</p>'}</div>` : ''}</div>
+    <div class="eg-sec"><b>② 多久發一次</b>
+      <div class="row" style="gap:6px;flex-wrap:wrap">${EG_EVERY.map(([v, l]) => `<button class="chip ${g.every === v ? 'on' : ''}" data-egev="${v}">${l}</button>`).join('')}
+        <span class="hint-s" style="margin-left:8px">時間</span><input type="time" id="egHm" value="${esc(g.hm)}" style="width:auto"></div></div>
+    <div class="eg-sec"><b>③ 發到哪裡</b>
+      <div class="hint-s" style="margin-bottom:6px">⚡ 全自動（時間到自動發出）</div>
+      <div class="chips">${ao.map(o => `<button class="chip ${g.auto.includes(o.key) ? 'on' : ''}" data-egauto="${o.key}">${esc(o.label)} @${esc(o.username)}</button>`).join('') || '<span class="hint-s">還沒連結 IG／Threads 帳號（在「⚙️ 設定 → 全自動帳號」連結）</span>'}</div>
+      <div class="hint-s" style="margin:10px 0 6px">📱 半自動（時間到提醒你發）</div>
+      <div class="chips">${mt.map(t => `<button class="chip ${g.targets.includes(t.id) ? 'on' : ''}" data-egt="${t.id}"><span class="dot" style="background:${TYPES[t.type]?.color || '#999'}"></span>${esc(t.name)}<small>${TYPES[t.type]?.label || ''}</small></button>`).join('') || '<span class="hint-s">還沒有半自動對象（LINE、FB 社團⋯）</span>'}</div>
+      ${g.auto.some(k => k.endsWith(':post') && ao.find(o => o.key === k)?.platform === 'ig') && src.some(p => !postMedia(p).length) ? '<p class="hint-s" style="margin:6px 0 0">沒有照片的貼文不會發到 IG（IG 一定要有圖）。</p>' : ''}</div>
+    <div class="eg-sec"><label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="egRw" style="width:auto" ${g.rewrite ? 'checked' : ''}> 每次用 AI 換個說法（意思不變，避免一字不差重複）</label></div>
+    <div class="eg-sec"><b>接下來 <small class="hint-s">${up.length ? '' : g.on && ready ? '關掉視窗後會自動排好' : ''}</small></b>
+      ${up.map(p => `<div class="eg-item"><span class="pill">${p.mode === 'auto' ? '⚡' : '📱'}</span><span class="hint-s" style="white-space:nowrap">${esc(fmtTime(p.time))}</span><span class="snip">${esc(postSnip(p))}</span><button class="link" data-egcancel="${p.id}" title="取消這次">✕</button></div>`).join('') || '<p class="hint-s" style="margin:0">還沒有排好的。</p>'}
+      <p class="hint-s" style="margin:8px 0 0">網站打開時會先排好接下來 ${EG_AHEAD} 次；很久沒打開網站就不會排新的。排好的也可以在主畫面點進去改。</p></div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="primary" id="egDone">完成</button></div>`;
+  const box = $('#egBody'), redo = () => { save(); renderEg(); };
+  $('#egOn').onchange = e => { g.on = e.target.checked; redo(); };
+  $('#egPickBtn').onclick = () => { egShowPick = !egShowPick; renderEg(); };
+  box.querySelectorAll('[data-egadd]').forEach(b => b.onchange = () => { if (b.checked && !g.items.includes(b.dataset.egadd)) g.items.push(b.dataset.egadd); redo(); });
+  box.querySelectorAll('[data-egx]').forEach(b => b.onclick = () => { const i = g.items.indexOf(b.dataset.egx); g.items.splice(i, 1); if (g.idx > i) g.idx--; g.idx = g.items.length ? g.idx % g.items.length : 0; redo(); });
+  box.querySelectorAll('[data-egev]').forEach(b => b.onclick = () => { g.every = +b.dataset.egev; redo(); });
+  $('#egHm').onchange = e => { if (e.target.value) g.hm = e.target.value; redo(); };
+  box.querySelectorAll('[data-egauto]').forEach(b => b.onclick = () => { const k = b.dataset.egauto; g.auto = g.auto.includes(k) ? g.auto.filter(x => x !== k) : [...g.auto, k]; redo(); });
+  box.querySelectorAll('[data-egt]').forEach(b => b.onclick = () => { const k = b.dataset.egt; g.targets = g.targets.includes(k) ? g.targets.filter(x => x !== k) : [...g.targets, k]; redo(); });
+  $('#egRw').onchange = e => { g.rewrite = e.target.checked; redo(); };
+  box.querySelectorAll('[data-egcancel]').forEach(b => b.onclick = async () => {
+    const p = S.posts.find(x => x.id === b.dataset.egcancel); if (!p || !confirm('取消這一次的常青貼文？\n\n（之後會照順序再排下一次）')) return;
+    const r = await deletePosts([p]);
+    if (r.failed.length) alert('⚠️ 沒有取消：' + r.failed[0].err);
+    renderEg();
+  });
+  $('#egDone').onclick = () => { $('#egModal').classList.remove('open'); egTick(); };
 }
 
 // ===== 排程提醒（網頁開著時）=====
@@ -7063,6 +7341,8 @@ window.addEventListener('popstate', e => {
   setInterval(() => { checkDue(); if (!send && !batch) renderList(); }, 15e3);
   checkDue();
   refreshServerPosts(); setInterval(refreshServerPosts, 30e3);
+  setTimeout(() => { cmPoll(); egTick(); }, 3000);
+  setInterval(cmPoll, 20 * 60e3); setInterval(egTick, 60 * 60e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshServerPosts(); });
   // 「開啟成效和留言」回來：記住這個平台要帶著多的權限，並直接打開成效報表
   const more = dbOk && (h.has('ms_linked') || h.has('ms_error')) ? await DB.get('kv', 'pendingMore').catch(() => null) : null;
