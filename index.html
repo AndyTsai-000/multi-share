@@ -2408,7 +2408,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1207";
+const APP_VERSION = "v1208";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -4671,6 +4671,17 @@ const ssDur = () => Math.max(3, ssPlan().reduce((a, x) => a + x.len, 0));   // R
 async function openSlide(p, opts = {}) {
   const ph = ssPhotos(p);
   if (!ph.length) return toast('先加入照片');
+  // 這次改版前做的：照片沒存字，從這則貼文上次的 AI 製圖內容（圖上的字、取消的那幾張）照「AI影片圖N」的順序補回去
+  if (!opts.cards && !ph.some(m => m.card) && ph.some(m => /^AI影片圖\d+/.test(m.name || '')) && dbOk) {
+    const d = await DB.get('kv', 'aimg:' + p.id).catch(() => null);
+    if (d?.sText) {
+      const cards = tcCards(d.sText), off = new Set(d.off || []), idx = cards.map((_, i) => i).filter(i => !off.has(i));
+      ph.forEach(m => { const k = +((m.name || '').match(/^AI影片圖(\d+)/)?.[1] || 0); if (k && cards[idx[k - 1]]) m.card = cards[idx[k - 1]]; });
+      save();
+    }
+  }
+  // 照片有存圖上的字（AI 圖卡做成影片）：自動用 Reels 模式，把字帶回來
+  if (!opts.cards && ph.some(m => m.card)) opts = { ...opts, only: opts.only || ph.filter(m => m.card).map(m => m.id), cards: Object.fromEntries(ph.map(m => [m.id, m.card || { title: '', body: '' }])) };
   if (opts.cards) { ssSet().ratio = '9:16'; save(); }
   ssCtx = { p, sel: new Set(opts.only || ph.map(m => m.id)), items: {}, cards: opts.cards || null, lens: {}, beat: null, beatBusy: '', music: S.slideMusic || null, busy: '', cancel: false, play: null };
   await logoReady();
@@ -5989,7 +6000,11 @@ async function aimgUseSlides(c, video) {
   await addFiles(p, files, story ? { storyOnly: true, aiImg: true } : {});
   if (video) {
     const ids = p.media.filter(m => !before.has(m.id)).map(m => m.id);
-    return openSlide(p, c.multi ? { only: ids } : { only: ids, cards: Object.fromEntries(ids.map((id, k) => [id, cards[idx[k]] || { title: '', body: '' }])) });
+    if (c.multi) return openSlide(p, { only: ids });
+    // 圖上的字跟著照片存起來：之後從貼文再打開「照片變影片」也會自動帶出這些字
+    ids.forEach((id, k) => { const m = p.media.find(x => x.id === id); if (m) m.card = cards[idx[k]] || { title: '', body: '' }; });
+    save();
+    return openSlide(p, { only: ids, cards: Object.fromEntries(ids.map(id => [id, p.media.find(x => x.id === id).card])) });
   }
   if (story) { p.storyEdit ||= { ver: 1, frames: {}, out: {} }; for (const m of p.media) if (!before.has(m.id)) p.storyEdit.frames[m.id] = { zoom: 1, ox: 0, oy: 0, fill: 'black', filter: 'none', layers: [] }; save(); }
   toast(`已加入 ${files.length} 張${story ? '（限動用）' : ''}`);
