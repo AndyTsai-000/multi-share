@@ -1189,15 +1189,16 @@ function renderList() {
   const now = Date.now(), q = ($('#postSearch')?.value || '').trim().toLowerCase();
   $('#postSearch').hidden = S.posts.length < 7 && !q;
   const sorted = [...S.posts].filter(p => !q || (postSnip(p) + ' ' + p.text).toLowerCase().includes(q)).sort((a, b) => (schedAt(a) === Infinity ? now : schedAt(a)) - (schedAt(b) === Infinity ? now : schedAt(b)));
-  const groups = [['sched', '⏰ 已排程', p => !listStatus(p).finished && isScheduled(p)], ['un', '⚠️ 未排程', p => !listStatus(p).finished && !isScheduled(p)], ['done', '✅ 已完成', p => listStatus(p).finished]];
+  // 未排程的在主畫面「📝 未完成」裡，左邊只在搜尋時列出（才找得到）
+  const groups = [['sched', '⏰ 已排程', p => !listStatus(p).finished && isScheduled(p)], ...(q ? [['un', '⚠️ 未排程', p => !listStatus(p).finished && !isScheduled(p)]] : []), ['done', '✅ 已完成', p => listStatus(p).finished]];
   const fold = listFold();
   $('#postList').innerHTML = groups.map(([key, title, f], gi) => {
     const items = sorted.filter(f);
     if (!items.length) return '';
     const folded = !q && fold[key];   // 搜尋時全部展開，才找得到
-    const head = `<button type="button" class="group-title ${gi === 1 ? 'warn' : ''} ${folded ? 'folded' : ''}" data-fold="${key}" aria-expanded="${!folded}" title="${folded ? '展開' : '收起來'}"><span class="gt-arrow">▾</span><span class="gt-name">${title}</span><span>${items.length}</span></button>`;
+    const head = `<button type="button" class="group-title ${key === 'un' ? 'warn' : ''} ${folded ? 'folded' : ''}" data-fold="${key}" aria-expanded="${!folded}" title="${folded ? '展開' : '收起來'}"><span class="gt-arrow">▾</span><span class="gt-name">${title}</span><span>${items.length}</span></button>`;
     if (folded) return head;
-    return head + (gi === 1 ? '<p class="group-hint">還沒排好、也還沒發出去</p>' : '') + items.map(p => {
+    return head + (key === 'un' ? '<p class="group-hint">還沒排好、也還沒發出去</p>' : '') + items.map(p => {
       const st = listStatus(p);
       const snip = postSnip(p);
       return `<button class="post-item ${p.id === S.activeId ? 'active' : ''}" data-id="${p.id}">${ltHtml(p)}<div class="pi-body">
@@ -2407,7 +2408,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1205";
+const APP_VERSION = "v1206";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -6064,7 +6065,7 @@ async function gdMake() {
     made.push(np);
   }
   S.activeId = made[0].id; save(); renderAll();
-  toast(`做好 ${N} 則貼文，左邊「未排程」照「第 1、2、3⋯ 個發」的順序發`);
+  toast(`做好 ${N} 則貼文，在主畫面「📝 未完成」裡，照「第 1、2、3⋯ 個發」的順序發`);
 }
 
 // ===== 貼文範本：常發的格式存起來，【】是要填的地方 =====
@@ -6747,7 +6748,7 @@ async function bkGo() {
   if (bk === c) { bk = null; $('#bkModal').classList.remove('open'); }
   S.activeId = null; save(); renderAll();
   logRemote('trace', `一次排多則 ${n} 則，失敗 ${failed.length}`);
-  if (failed.length) alert(`⚠️ ${failed.length} 則沒有送出（已保留在左邊「未排程」，可以打開再發一次）\n\n${failed.join('\n')}`);
+  if (failed.length) alert(`⚠️ ${failed.length} 則沒有送出（已保留在主畫面「📝 未完成」，可以打開再發一次）\n\n${failed.join('\n')}`);
   else toast(`排好 ${n} 則了`);
 }
 
