@@ -2408,7 +2408,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1206";
+const APP_VERSION = "v1207";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -4676,6 +4676,7 @@ async function openSlide(p, opts = {}) {
   await logoReady();
   renderSlide();
   $('#ssModal').classList.add('open');
+  if (opts.cards) ssFontsReady().then(() => { if (ssCtx?.cards === opts.cards) ssPreview?.(0); });
   // 照片先縮小到 1600 以內，畫起來比較快
   for (const m of ph) {
     const b = await mediaBlob(m).catch(() => null);
@@ -4759,13 +4760,29 @@ const ssEase = x => x <= 0 ? 0 : x >= 1 ? 1 : 1 - (1 - x) ** 3;
 const ssEaseIO = x => x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2;
 function ssZoom(g, W, H, z, f, rot = 0) { g.save(); g.translate(W / 2, H / 2); if (rot) g.rotate(rot); g.scale(z, z); g.translate(-W / 2, -H / 2); f(); g.restore(); }
 // Reels 的字：第一張一開始就看得到標題（抓住滑過的人）；其他張標題彈出來，內文一行一行跳出；最後一張加「留言告訴我」
+// 字的大小和斷行：自己寫的每一行盡量放成一行（字稍微縮小）；縮太小才換行，而且只在標點、空格、【】前面換，每行差不多長
+function ssFit(g, text, base, weight, fam, maxW, minK) {
+  g.font = `${weight} ${base}px ${fam}`;
+  const paras = hlNice(g, text, Infinity), wid = Math.max(1, ...paras.map(l => g.measureText(hlText(l)).width)), k = Math.min(1, maxW / wid);
+  if (k >= minK) return { size: Math.floor(base * k), lines: paras };
+  const size = Math.floor(base * minK); g.font = `${weight} ${size}px ${fam}`;
+  return { size, lines: hlNice(g, text, maxW) };
+}
+const ssFam = () => `${seFont(tcSet().font).fam}, ${STORY_FONT}`;
+// 影片要用的字體先載好（不然會先用別的字體畫、或畫到一半換字體）
+async function ssFontsReady() {
+  const cards = ssCards(); if (!cards || !document.fonts?.load) return;
+  seLinkFonts();
+  const txt = Object.values(cards).map(x => `${x.title}${x.body}`).join('') + '留言告訴我', fam = ssFam();
+  await Promise.race([Promise.all(['700', '500'].map(w => document.fonts.load(`${w} 40px ${fam}`, txt).catch(() => {}))), new Promise(r => setTimeout(r, 6000))]);
+}
 function ssDrawCard(g, W, H, card, u, first, last) {
-  const fam = `${seFont(tcSet().font).fam}, ${STORY_FONT}`, maxW = W * 0.76, cta = '留言告訴我 👇';
+  const fam = ssFam(), maxW = W * 0.84, cta = '留言告訴我 👇';
   let ts, bs, tl, bl;
-  for (let k = 1; k > 0.5; k -= 0.05) {
-    ts = Math.round(W * 0.092 * k); bs = Math.round(W * 0.06 * k);
-    g.font = `700 ${ts}px ${fam}`; tl = hlBalanced(g, card.title, maxW);
-    g.font = `500 ${bs}px ${fam}`; bl = card.body ? hlLines(g, card.body, maxW) : [];
+  for (let k = 1; k > 0.45; k -= 0.05) {
+    const T = ssFit(g, card.title, Math.round(W * 0.092 * k), 700, fam, maxW, 0.62);
+    const bb = Math.round(Math.min(W * 0.06 * k, T.size * 0.8)), B = card.body ? ssFit(g, card.body, bb, 500, fam, maxW, 0.88) : { size: bb, lines: [] };
+    ts = T.size; tl = T.lines; bs = B.size; bl = B.lines;
     if (tl.length * ts * 1.25 + bl.length * bs * 1.5 <= H * 0.42) break;
   }
   const hT = tl.length * ts * 1.25, gap = bl.length ? bs * 0.8 : 0, hB = bl.length * bs * 1.5, hC = last ? bs * 2.4 : 0;
@@ -4935,7 +4952,7 @@ async function renderSlide() {
 $('#ssClose').onclick = closeSlide;
 function ssEncode(onTick) {
   const c = ssCtx, [, , W, H] = ssSize(), dur = ssDur();
-  return (c.music ? muBuffer(c.music) : Promise.resolve(null)).then(buf => encodeFrames({ W, H, dur,
+  return ssFontsReady().then(() => c.music ? muBuffer(c.music) : null).then(buf => encodeFrames({ W, H, dur,
     draw: (g, t) => ssDrawAt(g, W, H, t), audio: buf && muMix(null, buf, c.music, dur), onTick, isCancel: () => c.cancel }));
 }
 async function ssMake() {
@@ -4996,6 +5013,42 @@ function hlLines(g, text, maxW) {
   }));
 }
 const hlText = l => l.map(x => x.ch).join('');
+// 好看的斷行：照自己寫的換行分段；太長才拆，只在標點、空格、【前面拆，挑兩邊最平均的位置
+function hlNice(g, text, maxW) {
+  const paras = [[]]; let on = false, mark = false;
+  for (const ch of String(text)) {
+    if (ch === '\n') { paras.push([]); continue; }
+    if (ch === '【') { on = true; mark = true; continue; }
+    if (ch === '】') { on = false; continue; }
+    paras[paras.length - 1].push({ ch, on, start: mark }); mark = false;
+  }
+  return paras.filter(l => l.length).flatMap(l => hlSplit(g, l, maxW));
+}
+const hlTrim = l => { let a = 0, b = l.length; while (a < b && /\s/.test(l[a].ch)) a++; while (b > a && /\s/.test(l[b - 1].ch)) b--; return l.slice(a, b); };
+function hlSplit(g, l, maxW) {
+  const w = x => g.measureText(hlText(x)).width;
+  if (w(l) <= maxW || l.length <= 2) return [l];
+  let best = null;
+  for (let i = 1; i < l.length; i++) {
+    const prev = l[i - 1].ch, cur = l[i];
+    if (!(/[，。！？、；：,.!?）」』…~～\s]/.test(prev) || cur.start || /[\s（「『(]/.test(cur.ch)) || /[，。！？、；：,.!?）」』…]/.test(cur.ch)) continue;
+    const a = hlTrim(l.slice(0, i)), b = hlTrim(l.slice(i));
+    if (!a.length || !b.length || w(a) > maxW) continue;
+    const sc = Math.abs(w(a) - w(b));
+    if (!best || sc < best.sc) best = { a, b, sc };
+  }
+  if (best) { while (best.a.length > 1 && /[，、]/.test(best.a[best.a.length - 1].ch)) best.a = best.a.slice(0, -1); return [best.a, ...hlSplit(g, best.b, maxW)]; }
+  // 沒有好的地方拆：平均分成幾行；英文數字不拆開、標點不放行首
+  const n = Math.ceil(w(l) / maxW), out = []; let cur = [];
+  const per = w(l) / n;
+  for (let i = 0; i < l.length; i++) {
+    const c = l[i], word = /[A-Za-z0-9]/.test(c.ch) && /[A-Za-z0-9]/.test(l[i - 1]?.ch || '');
+    if (cur.length && out.length < n - 1 && w([...cur, c]) > per * 1.02 && !word && !/[，。！？、；：,.!?）」』…]/.test(c.ch)) { out.push(hlTrim(cur)); cur = []; }
+    cur.push(c);
+  }
+  out.push(hlTrim(cur));
+  return out.filter(x => x.length);
+}
 // 多行時讓每行差不多長（不要最後一行只剩一兩個字）
 function hlBalanced(g, text, maxW) {
   let best = hlLines(g, text, maxW); const n = best.length;
