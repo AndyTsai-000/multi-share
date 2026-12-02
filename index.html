@@ -887,6 +887,10 @@ aside footer button:hover { background: var(--hint); color: var(--ink); }
   <input type="file" id="mpFile" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
 </div></div>
 
+<div class="modal-bg" id="unModal"><div class="modal" style="width:min(640px,100%)">
+  <h3><span>📝 未完成的貼文</span> <button class="link" onclick="document.getElementById('unModal').classList.remove('open')">關閉</button></h3>
+  <div id="unBody"></div>
+</div></div>
 <div class="modal-bg" id="libModal"><div class="modal" style="width:min(760px,100%)">
   <h3><span>🖼 素材庫</span> <button class="link" id="libClose">關閉</button></h3>
   <div id="libBody"></div>
@@ -1627,7 +1631,7 @@ function renderHome() {
   $('#editor').innerHTML = `<div class="home">
     <div class="home-head"><h2>貼文總覽</h2><span class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="primary" id="homeNew">＋ 新增貼文</button><button class="soft" id="homeNewStory">＋ 新增限動</button></span></div>
     <div class="home-tools">
-      <div class="ht-group"><span class="ht-label">做內容</span><div class="ht-row"><button id="homeIdeas"><i>💡</i>靈感暫存${(S.ideas || []).length ? `<small>${S.ideas.length}</small>` : ''}</button><button id="homeBk"><i>📦</i>一次排多則</button><button id="homeLib"><i>🖼</i>素材庫${(S.lib || []).length ? `<small>${S.lib.length}</small>` : ''}</button><button id="homeEg"><i>♻️</i>常青輪播${S.eg?.on ? '<small>開</small>' : ''}</button></div></div>
+      <div class="ht-group"><span class="ht-label">做內容</span><div class="ht-row"><button id="homeIdeas"><i>💡</i>靈感暫存${(S.ideas || []).length ? `<small>${S.ideas.length}</small>` : ''}</button><button id="homeUn"><i>📝</i>未完成${un.length ? `<small>${un.length}</small>` : ''}</button><button id="homeBk"><i>📦</i>一次排多則</button><button id="homeLib"><i>🖼</i>素材庫${(S.lib || []).length ? `<small>${S.lib.length}</small>` : ''}</button><button id="homeEg"><i>♻️</i>常青輪播${S.eg?.on ? '<small>開</small>' : ''}</button></div></div>
       <div class="ht-group"><span class="ht-label">看成效</span><div class="ht-row"><button data-hins="ins"><i>📊</i>成效報表</button><button id="homeReport"><i>📄</i>每月報告</button><button data-hins="cm"><i>💬</i>留言${cmTotal() ? `<small>${cmTotal()}</small>` : ''}</button></div></div>
       <div class="ht-group"><span class="ht-label">整理</span><div class="ht-row"><button data-hins="mg"><i>🗂</i>刪除已發布</button><button id="homeClear" ${S.posts.length ? '' : 'disabled'}><i>🧹</i>整理清單</button></div></div>
     </div>
@@ -1638,7 +1642,6 @@ function renderHome() {
     ${cmNewHtml()}
     ${fails.length ? `<div class="card home-warn"><h2>❌ 自動發有問題 <small>${fails.length} 則，點進去看原因</small> <button class="link" id="homeFailOk">知道了</button></h2>${fails.map(p => item(p)).join('')}</div>` : ''}
     ${cal ? calHtml() : `
-    ${un.length ? `<div class="card home-warn"><h2>⚠️ 未排程 <small>${un.length} 則還沒排好、也還沒發出去</small></h2>${un.map(p => item(p)).join('')}</div>` : ''}
     <div class="card"><h2>⏰ 已排程 <small>${sched.length} 則</small></h2>${sched.length ? sched.map(p => item(p)).join('') : '<p class="hint-s" style="margin:0">目前沒有排程的貼文。</p>'}</div>
     ${hols.length ? `<div class="card"><h2>🎉 接下來的節日 <small>可以提早準備貼文</small></h2>${hols.map(x => `<div class="hol-row"><b>${esc(x.h)}</b>
       <span class="hint-s">${x.d.getMonth() + 1}/${x.d.getDate()}（${WEEK[x.d.getDay()]}）${x.i ? `・還有 ${x.i} 天` : '・就是今天'}</span><button class="link" data-holnew="${ymdOf(x.d)}" data-holname="${esc(x.h)}" style="color:var(--accent)">＋ 排一則</button></div>`).join('')}</div>` : ''}
@@ -1647,6 +1650,7 @@ function renderHome() {
   $('#homeNew').onclick = () => newPost();
   $('#homeNewStory').onclick = () => newPost({ kind: 'story' });
   $('#homeIdeas').onclick = openIdeas;
+  $('#homeUn').onclick = () => openUn(un, item);
   $('#homeBk').onclick = openBk;
   $('#homeLib').onclick = () => openLib();
   $('#homeEg').onclick = openEg;
@@ -1667,6 +1671,13 @@ function renderHome() {
     newPost({ time: localInput(t), label: '🎉 ' + b.dataset.holname });
   });
   calBind();
+}
+// 未完成的貼文（還沒排好、也還沒發出去）：放在主畫面「📝 未完成」按鈕裡
+function openUn(un, item) {
+  closeMenu(); $('#unModal').classList.add('open');
+  $('#unBody').innerHTML = un.length ? `<p class="hint-s" style="margin:0 0 8px">${un.length} 則還沒排好、也還沒發出去，點一則接著編輯。</p>${un.map(p => item(p)).join('')}`
+    : '<p class="empty">沒有未完成的貼文 👍</p>';
+  $('#unBody').querySelectorAll('[data-home]').forEach(b => b.onclick = () => { $('#unModal').classList.remove('open'); S.activeId = b.dataset.home; save(); renderAll(); });
 }
 function goHome(msg) {
   S.activeId = null; save(); renderAll();
@@ -1786,7 +1797,8 @@ async function deletePosts(list) {
       catch (e) { if (!/已經開始發送|找不到/.test(e.message)) { failed.push({ p, err: e.message }); continue; } }
     }
     p.media.forEach(dropMedia);
-    if (dbOk) DB.del('kv', 'storyOut:' + p.id).catch(() => {});
+    if (dbOk) { DB.del('kv', 'storyOut:' + p.id).catch(() => {}); DB.del('kv', 'aimg:' + p.id).catch(() => {}); }
+    delete aimgKeep[p.id];
     done.push(p);
   }
   S.posts = S.posts.filter(x => !done.includes(x));
@@ -2395,7 +2407,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1204";
+const APP_VERSION = "v1205";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -5685,9 +5697,30 @@ function refBoxHtml(c) {
   return `<div class="aimg-ref">${r ? `<img src="${r.thumb}" alt=""><div style="flex:1"><b>${esc(r.zh || '之前貼文的風格')}</b><small>照最近 ${r.n} 則${r.src === 'ig' ? ' IG ' : ''}貼文的圖片整理</small></div><button class="link" id="aimgRefRe" ${c.busy ? 'disabled' : ''}>🔄 重新整理</button>`
     : '<div class="hint-s" style="margin:0">畫圖前 AI 會先看你最近發過的圖片（IG 帳號或網站裡的貼文），整理出共同的色調、光線和氣氛，畫出一樣風格的圖。第一次會多用 1 次 AI。</div>'}</div>`;
 }
-function openAimg(p, mode = 'new') {
+// 關掉視窗不清掉：每則貼文記住上次的描述、圖上的字、畫好的圖（記憶體＋瀏覽器儲存，重新整理也還在）
+const aimgKeep = {};   // 貼文 id → 上次的 aimg
+const aimgNew = (p, mode) => ({ p, mode: mode || S.aimg.mode, prompt: '', busy: false, images: [], pick: 0, photo: aimgPhotos(p)[0]?.id || null, src: p.text.trim() ? 'post' : 'own' });
+const aimgHas = c => !!(c && (c.prompt.trim() || c.images.length || c.sText));
+function aimgPersist(c) {
+  if (!dbOk || c.gone) return;
+  const keep = aimgHas(c) ? { mode: c.mode, src: c.src, prompt: c.prompt, images: c.images, slides: c.slides, sText: c.sText || '', multi: c.multi || null, card: c.card || null, zh: c.zh || '', ratio: c.ratio, pick: c.pick, off: [...(c.off || [])] } : '';
+  DB.put('kv', 'aimg:' + c.p.id, keep).catch(() => {});
+}
+async function aimgRestore(p) {
+  const d = dbOk ? await DB.get('kv', 'aimg:' + p.id).catch(() => null) : null;
+  if (!d || !d.mode) return null;
+  const c = { ...aimgNew(p, d.mode), src: d.src || 'own', prompt: d.prompt || '', images: d.images || [], slides: d.slides || null, sText: d.sText || '', multi: d.multi || null, card: d.card || null, zh: d.zh || '', ratio: d.ratio, pick: d.pick || 0, off: new Set(d.off || []) };
+  if (c.slides) await aimgRecompose(c, true);
+  else if (c.card && c.images.length) c.comp = await Promise.all(c.images.map(u => aimgCompose(u, c.card, c.ratio)));
+  return c;
+}
+async function openAimg(p, mode = 'new') {
   const st = S.aimg ||= { mode: 'new', style: 'photo', editStyle: 'water', ratio: '4:5' };
-  aimg = { p, mode: mode || st.mode, prompt: '', busy: false, images: [], pick: 0, photo: aimgPhotos(p)[0]?.id || null, src: p.text.trim() ? 'post' : 'own' };
+  let kept = aimgKeep[p.id];
+  aimg = aimgNew(p, mode);
+  if (!kept) { aimg.busy = 'load'; $('#aimgModal').classList.add('open'); renderAimg(); kept = aimgKeep[p.id] = await aimgRestore(p).catch(() => null); if (!aimg || aimg.p !== p) return; }
+  if (kept && (!mode || kept.mode === mode)) { aimg = kept; kept.closed = false; }
+  else { aimg.busy = false; if (kept?.prompt) aimg.prompt = kept.prompt; if (kept?.src) aimg.src = kept.src; }
   if (p.kind === 'story') st.ratio = '9:16'; else if (p.kind === 'post' && st.ratio === '9:16') st.ratio = '4:5';
   if (!st.refInit && refAvail(p)) { st.style = st.editStyle = 'ref'; st.refInit = true; save(); }
   $('#aimgModal').classList.add('open'); renderAimg();
@@ -5695,7 +5728,22 @@ function openAimg(p, mode = 'new') {
 }
 const aimgUsePost = c => c.mode !== 'edit' && c.src === 'post' && !!c.p.text.trim();
 const aimgCan = c => !c.busy && (c.mode === 'edit' ? !!c.photo : aimgUsePost(c) || !!c.prompt.trim());
-function closeAimg() { aimg?.comp?.forEach(u => URL.revokeObjectURL(u)); aimg = null; $('#aimgModal').classList.remove('open'); }
+function closeAimg() {
+  const c = aimg;
+  if (c) {
+    const old = aimgKeep[c.p.id];
+    if (old && old !== c) { old.gone = true; old.comp?.forEach(u => URL.revokeObjectURL(u)); }
+    c.closed = true; aimgKeep[c.p.id] = c; aimgPersist(c);
+  }
+  aimg = null; $('#aimgModal').classList.remove('open');
+}
+// 清掉重來
+function aimgReset() {
+  const c = aimg; if (!c) return;
+  c.gone = true; c.comp?.forEach(u => URL.revokeObjectURL(u));
+  delete aimgKeep[c.p.id]; if (dbOk) DB.del('kv', 'aimg:' + c.p.id).catch(() => {});
+  aimg = aimgNew(c.p, c.mode); renderAimg();
+}
 function renderAimg() {
   const c = aimg; if (!c) return;
   const st = S.aimg, edit = c.mode === 'edit', hasRef = refAvail(c.p), styles = [...(hasRef ? [AIMG_REF] : []), ...AIMG_STYLES[edit ? 'edit' : 'new']], style = aimgStyle(c), phs = aimgPhotos(c.p);
@@ -5710,37 +5758,44 @@ function renderAimg() {
     ${edit ? '' : `<div class="pick-label">畫什麼</div><div class="chips"><button class="chip ${usePost ? 'on' : ''}" data-aimgsrc="post" ${post ? '' : 'disabled'}>📝 參考要發的文字</button><button class="chip ${usePost ? '' : 'on'}" data-aimgsrc="own">✏️ 自己輸入</button></div>
       ${usePost ? `<div class="aimg-post">${esc(post.length > 120 ? post.slice(0, 120) + '⋯' : post)}</div>
         ${c.mode === 'new' ? `<label class="aimg-wt"><input type="checkbox" id="aimgWt" ${st.withText !== false ? 'checked' : ''}> ✍️ 把貼文重點（標題、優惠、日期⋯）排在圖上</label>` : ''}
-        ${aimgWantText(c) ? `<div class="pick-label">張數</div><div class="chips"><button class="chip ${st.slides !== false ? 'on' : ''}" data-aimgslides="1">📚 多張輪播（照內容分 3～6 張）</button><button class="chip ${st.slides === false ? 'on' : ''}" data-aimgslides="0">1 張</button></div>` : ''}` : post ? '' : '<p class="hint-s" style="margin:6px 0 0">「要發的文字」還沒寫，先自己描述畫面。</p>'}`}
+        ${aimgWantText(c) ? `<div class="pick-label">張數</div><div class="chips"><button class="chip ${st.slides !== false ? 'on' : ''}" data-aimgslides="1">📚 多張輪播（照內容分 3～6 張）</button><button class="chip ${st.slides === false ? 'on' : ''}" data-aimgslides="0">1 張</button></div>` : ''}` : post ? '' : '<p class="hint-s" style="margin:6px 0 0">「要發的文字」還沒寫，先自己描述畫面。</p>'}
+      ${!usePost && c.mode === 'new' ? `<div class="pick-label">張數</div><div class="chips"><button class="chip ${st.ownAuto !== false ? 'on' : ''}" data-aimgauto="1">🤖 AI 判斷張數（1～6 張）</button><button class="chip ${st.ownAuto === false ? 'on' : ''}" data-aimgauto="0">1 張（畫 2 張讓我挑）</button></div>
+        ${st.ownAuto !== false ? '<p class="hint-s" style="margin:6px 0 0">寫了張數就照寫的畫（例如「4 張不同季節的客廳」）；列了好幾種東西或場景就各畫一張；只講一個畫面就畫 2 張讓你挑。</p>' : ''}` : ''}`}
     <label class="field" for="aimgText" style="margin-top:12px">${edit ? '想怎麼改？（選填）' : usePost ? '想補充什麼？（選填）' : '想要什麼畫面？'}</label>
     <textarea id="aimgText" style="min-height:64px" placeholder="${edit ? '例如：改成黃昏的光線、加一點秋天的感覺' : usePost ? '例如：畫面要有沙發、明亮一點' : c.mode === 'bg' ? '例如：聖誕節的溫暖客廳／秋天落葉／簡單的木紋桌面' : '例如：北歐風客廳、早晨陽光、木地板、淺灰色沙發'}">${esc(c.prompt)}</textarea>
     <div class="pick-label">風格</div><div class="chips">${chips(styles, style, 'aimgstyle')}</div>
     ${style === 'ref' ? refBoxHtml(c) : !hasRef && !edit ? '<p class="hint-s" style="margin:6px 0 0">發過幾則有照片的貼文（或連結 IG 全自動帳號）後，這裡會多一個「🎯 跟之前的貼文一樣」，讓 AI 畫的圖跟你的貼文風格一致。</p>' : ''}
     ${edit ? '' : `<div class="pick-label">尺寸</div><div class="chips">${chips(AIMG_RATIOS, st.ratio, 'aimgratio')}</div>`}
-    <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="primary" id="aimgGo" ${can ? '' : 'disabled'}>${aimgMulti(c) ? (c.slides ? '🔄 整組重畫' : '✨ 做輪播圖') : c.images.length ? '🔄 再畫 2 張' : '✨ 畫 2 張'}</button></div>
-    ${c.busy ? `<div class="ai-wait">${c.busy === 'ref' ? 'AI 先看你之前發過的圖片、整理風格⋯' : aimgMulti(c) ? 'AI 整理內容、每張各畫一張圖，大約 30～60 秒⋯' : 'AI 畫圖中，大約 15～30 秒⋯'}</div>` : ''}
+    <div class="row" style="margin-top:14px;justify-content:flex-end">${aimgHas(c) && !c.busy ? '<button class="link" id="aimgReset" style="margin-right:auto">🗑 清掉重來</button>' : ''}<button class="primary" id="aimgGo" ${can ? '' : 'disabled'}>${aimgMulti(c) ? (c.slides ? '🔄 整組重畫' : '✨ 做輪播圖') : aimgOwnAuto(c) ? (c.images.length ? '🔄 重畫' : '✨ 畫圖（AI 決定張數）') : c.images.length ? '🔄 再畫 2 張' : '✨ 畫 2 張'}</button></div>
+    ${c.busy ? `<div class="ai-wait">${c.busy === 'load' ? '讀取上次的內容⋯' : c.busy === 'ref' ? 'AI 先看你之前發過的圖片、整理風格⋯' : aimgMulti(c) ? 'AI 整理內容、每張各畫一張圖，大約 30～60 秒⋯' : aimgOwnAuto(c) ? 'AI 判斷要畫幾張、每張各畫一張，大約 20～60 秒⋯（可以先關掉視窗，畫好再打開就看得到）' : 'AI 畫圖中，大約 15～30 秒⋯'}</div>` : ''}
+    ${c.multi && !c.busy ? `<p class="hint-s" style="margin:12px 0 0">AI 畫了 ${c.images.length} 張。點圖可以取消不要的那張（打 ✓ 的才會加入、存檔）。</p><div class="aimg-res">${aimgSlidesHtml(c)}</div>
+      ${c.multi.some(x => x.zh) ? `<div class="aimg-zh">🖌️ <b>這次畫的：</b>${c.multi.map((x, i) => `${i + 1}. ${esc(x.zh)}`).join('　')}</div>` : ''}
+      <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button id="aimgSave">💾 存到電腦</button><button id="aimgVideo">🎬 做成影片</button><button class="primary" id="aimgUse">${aimgUseLabel(c)}</button></div>` : ''}
     ${c.slides && !c.busy ? `<p class="hint-s" style="margin:12px 0 0">點圖可以取消不要的那張（打 ✓ 的才會加入、存檔）。</p><div class="aimg-res">${aimgSlidesHtml(c)}</div>
       <label class="field" for="aimgSText" style="margin-top:12px">圖上的字 <small style="font-weight:400">可以直接改；每張第一行是標題，<b>空一行</b>換下一張；用【】框起來的字會上顏色</small></label>
       <textarea id="aimgSText" style="min-height:150px">${esc(c.sText)}</textarea>
       <p class="hint-s" style="margin:6px 0 0">貼文沒寫到的內容（例如「3 個方法」是哪 3 個）是 AI 補寫的，加入前請確認正確。</p>
       <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button id="aimgSave">💾 存到電腦</button><button id="aimgVideo">🎬 做成影片（Reels）</button><button class="primary" id="aimgUse">${aimgUseLabel(c)}</button></div>`
-    : c.images.length && !c.busy ? `<div class="aimg-res">${c.images.map((u, i) => `<button class="${i === c.pick ? 'on' : ''}" data-aimgpick="${i}"><img src="${c.comp?.[i] || u}" alt="AI 畫的第 ${i + 1} 張"></button>`).join('')}</div>
+    : c.images.length && !c.busy && !c.multi ? `<div class="aimg-res">${c.images.map((u, i) => `<button class="${i === c.pick ? 'on' : ''}" data-aimgpick="${i}"><img src="${c.comp?.[i] || u}" alt="AI 畫的第 ${i + 1} 張"></button>`).join('')}</div>
       ${c.zh ? `<div class="aimg-zh">🖌️ <b>這次畫的：</b>${esc(c.zh)}<small>跟你想的不一樣？在上面「${c.mode === 'edit' ? '想怎麼改' : aimgUsePost(c) ? '想補充什麼' : '想要什麼畫面'}」寫清楚（例如顏色、擺設、不要有人），再畫一次。</small></div>` : ''}
       <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px;flex-wrap:wrap">
         <button id="aimgSave">💾 存到電腦</button>
         ${c.comp ? '<button id="aimgEdit">✏️ 改字／換字體</button>' : ''}
         ${c.mode === 'bg' && !c.comp ? '<button class="primary" id="aimgUse">用這張做文字卡片 →</button>' : `<button class="primary" id="aimgUse">加進這則貼文${c.ratio === '9:16' ? '（限動用）' : ''}</button>`}</div>` : ''}`;
   const box = $('#aimgBody');
-  box.querySelectorAll('[data-aimgmode]').forEach(b => b.onclick = () => { c.mode = st.mode = b.dataset.aimgmode; c.images = []; c.slides = null; save(); renderAimg(); });
+  box.querySelectorAll('[data-aimgmode]').forEach(b => b.onclick = () => { c.mode = st.mode = b.dataset.aimgmode; c.images = []; c.slides = null; c.multi = null; save(); renderAimg(); });
+  box.querySelectorAll('[data-aimgauto]').forEach(b => b.onclick = () => { st.ownAuto = b.dataset.aimgauto === '1'; save(); renderAimg(); });
+  if ($('#aimgReset')) $('#aimgReset').onclick = () => { if (confirm('清掉這次的描述和畫好的圖，重新開始？')) aimgReset(); };
   box.querySelectorAll('[data-aimgstyle]').forEach(b => b.onclick = () => { st[edit ? 'editStyle' : 'style'] = b.dataset.aimgstyle; save(); renderAimg(); });
   box.querySelectorAll('[data-aimgratio]').forEach(b => b.onclick = () => { st.ratio = b.dataset.aimgratio; save(); renderAimg(); });
   box.querySelectorAll('[data-aimgph]').forEach(async b => {
     b.onclick = () => { c.photo = b.dataset.aimgph; renderAimg(); };
     const u = await mediaUrl(c.p.media.find(m => m.id === b.dataset.aimgph)); const im = b.querySelector('img'); if (im && u) im.src = u;
   });
-  if (c.slides) { aimgBindSlides(c); aimgUseBtns(c); }
+  if (c.slides || c.multi) { aimgBindSlides(c); aimgUseBtns(c); }
   box.querySelectorAll('[data-aimgpick]').forEach(b => b.onclick = () => { c.pick = +b.dataset.aimgpick; box.querySelectorAll('[data-aimgpick]').forEach(x => x.classList.toggle('on', x === b)); });
   box.querySelectorAll('[data-aimgsrc]').forEach(b => b.onclick = () => { c.src = b.dataset.aimgsrc; renderAimg(); $('#aimgText').focus(); });
-  $('#aimgText').oninput = e => { c.prompt = e.target.value; $('#aimgGo').disabled = !aimgCan(c); };
+  $('#aimgText').oninput = e => { c.prompt = e.target.value; $('#aimgGo').disabled = !aimgCan(c); clearTimeout(c.pTimer); c.pTimer = setTimeout(() => aimgPersist(c), 600); };
   $('#aimgGo').onclick = aimgGenerate;
   if ($('#aimgRefRe')) $('#aimgRefRe').onclick = async () => {
     c.busy = 'ref'; renderAimg();
@@ -5753,15 +5808,15 @@ function renderAimg() {
   if ($('#aimgSave')) $('#aimgSave').onclick = () => aimgSave(c);
   if ($('#aimgWt')) $('#aimgWt').onchange = e => { st.withText = e.target.checked; save(); renderAimg(); };
   box.querySelectorAll('[data-aimgslides]').forEach(b => b.onclick = () => { st.slides = b.dataset.aimgslides === '1'; save(); renderAimg(); });
-  if ($('#aimgSText')) $('#aimgSText').oninput = e => { c.sText = e.target.value; clearTimeout(c.sTimer); c.sTimer = setTimeout(() => aimgRecompose(c), 400); };
+  if ($('#aimgSText')) $('#aimgSText').oninput = e => { c.sText = e.target.value; clearTimeout(c.sTimer); c.sTimer = setTimeout(() => { aimgRecompose(c); aimgPersist(c); }, 400); };
 }
 async function aimgGenerate() {
   const c = aimg, st = S.aimg, edit = c.mode === 'edit', style = aimgStyle(c);
   c.busy = style === 'ref' && !refFresh() ? 'ref' : true; renderAimg();
   try {
     const ref = style === 'ref' ? await refEnsure(c.p) : null;
-    if (aimg !== c) return;
-    if (c.busy === 'ref') { c.busy = true; renderAimg(); }
+    if (c.gone) return;
+    if (c.busy === 'ref') { c.busy = true; if (aimg === c) renderAimg(); }
     let image = '', ratio = st.ratio;
     if (edit) {
       const blob = await mediaBlob(c.p.media.find(m => m.id === c.photo));
@@ -5771,44 +5826,57 @@ async function aimgGenerate() {
       image = await shrinkImage(blob, 1024, 0.88);
     }
     const r = await fetch(API + '/ai/image', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: c.mode, prompt: c.prompt, post: aimgUsePost(c) ? c.p.text.trim().slice(0, 1500) : '', withText: aimgWantText(c), slides: aimgMulti(c), style, styleRef: ref?.en || '', ratio, image }) });
+      body: JSON.stringify({ mode: c.mode, prompt: c.prompt, post: aimgUsePost(c) ? c.p.text.trim().slice(0, 1500) : '', withText: aimgWantText(c), slides: aimgMulti(c), auto: aimgOwnAuto(c), style, styleRef: ref?.en || '', ratio, image }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || '連不上 AI，請檢查網路');
-    if (aimg !== c) return;
+    if (c.gone) return;
     c.comp?.forEach(u => URL.revokeObjectURL(u));
-    c.pick = 0; c.ratio = ratio; c.comp = null; c.slides = null; c.off = new Set(); c.zh = '';
+    c.pick = 0; c.ratio = ratio; c.comp = null; c.slides = null; c.multi = null; c.off = new Set(); c.zh = '';
+    if (j.multi) {   // 自己輸入、AI 判斷張數：每張不同的圖，沒有字
+      c.multi = j.multi; c.images = j.multi.map(x => x.image);
+      logRemote('trace', `AI 製圖 自己輸入 ${ratio} ${j.multi.length} 張`);
+      c.busy = false; return aimgDone(c);
+    }
     if (j.slides) {   // 輪播：每張一張圖，字可以改
       c.slides = j.slides; c.images = j.slides.map(x => x.image);
       c.sText = j.slides.map(x => `${x.title}${x.body ? '\n' + x.body : ''}`).join('\n\n');
       await aimgRecompose(c, true);
-      if (aimg !== c) return;
+      if (c.gone) return;
       logRemote('trace', `AI 輪播 ${ratio} ${j.slides.length} 張`);
-      c.busy = false; return renderAimg();
+      c.busy = false; return aimgDone(c);
     }
     c.images = j.images; c.zh = String(j.zh || '');
     c.card = aimgWantText(c) && j.card ? j.card : null;
     if (c.card) c.comp = await Promise.all(j.images.map(u => aimgCompose(u, c.card, ratio)));   // AI 畫中文會錯，字由網頁排上去
-    if (aimg !== c) return;
+    if (c.gone) return;
     logRemote('trace', `AI 製圖 ${c.mode} ${ratio} ${j.images.length} 張`);
-  } catch (e) { toast(e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message); }
-  if (aimg !== c) return;
-  c.busy = false; renderAimg();
+  } catch (e) { toast(e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message); c.busy = false; if (aimg === c) renderAimg(); return; }
+  if (c.gone) return;
+  c.busy = false; aimgDone(c);
+}
+// 畫好了：視窗開著就顯示；已經關掉就提醒（內容留著，再打開就看得到）
+function aimgDone(c) {
+  aimgPersist(c);
+  if (aimg === c) return renderAimg();
+  toast('AI 圖畫好了，再打開「AI 製圖」就看得到');
 }
 const aimgMulti = c => aimgWantText(c) && S.aimg.slides !== false;
+const aimgOwnAuto = c => c.mode === 'new' && !aimgUsePost(c) && S.aimg.ownAuto !== false;
 // 依「圖上的字」重新排每一張（圖不夠就輪流用）
 async function aimgRecompose(c, quiet) {
   const cards = tcCards(c.sText || ''), run = c.sRun = (c.sRun || 0) + 1;
   const urls = await Promise.all(cards.map((card, i) => aimgCompose(c.images[i % c.images.length], card, c.ratio)));
-  if (c.sRun !== run || aimg !== c) return urls.forEach(u => URL.revokeObjectURL(u));
+  if (c.sRun !== run || c.gone) return urls.forEach(u => URL.revokeObjectURL(u));
   c.comp?.forEach(u => URL.revokeObjectURL(u)); c.comp = urls;
-  if (quiet) return;
+  if (quiet || aimg !== c) return;
   const box = $('#aimgBody .aimg-res'); if (box) { box.innerHTML = aimgSlidesHtml(c); aimgBindSlides(c); }
   aimgUseBtns(c);
 }
 // 輪播：圖上不放頁碼，使用者可以只挑其中幾張；c.off = 不要的那幾張
-const aimgChosen = c => (c.comp || []).filter((_, i) => !c.off?.has(i));
+const aimgPics = c => c.multi ? c.images : c.comp || [];
+const aimgChosen = c => aimgPics(c).filter((_, i) => !c.off?.has(i));
 const aimgUseLabel = c => `加入 ${aimgChosen(c).length} 張到這則貼文${c.ratio === '9:16' ? '（限動用）' : '（輪播）'}`;
-const aimgSlidesHtml = c => c.comp.map((u, i) => `<button class="aimg-slide ${c.off?.has(i) ? 'off' : ''}" data-aimgsl="${i}" title="點一下取消／選取"><img src="${u}" alt="第 ${i + 1} 張"><span class="ck">✓</span></button>`).join('');
+const aimgSlidesHtml = c => aimgPics(c).map((u, i) => `<button class="aimg-slide ${c.off?.has(i) ? 'off' : ''}" data-aimgsl="${i}" title="點一下取消／選取"><img src="${u}" alt="第 ${i + 1} 張"><span class="ck">✓</span></button>`).join('');
 function aimgUseBtns(c) {
   const n = aimgChosen(c).length, use = $('#aimgUse');
   if (use) { use.textContent = aimgUseLabel(c); use.disabled = !n; }
@@ -5829,7 +5897,7 @@ async function aimgCompose(url, card, ratio) {
   bmp.close(); return URL.createObjectURL(out);
 }
 async function aimgUse(edit) {
-  const c = aimg; if (c.slides) return aimgUseSlides(c);
+  const c = aimg; if (c.slides || c.multi) return aimgUseSlides(c);
   const url = c.images[c.pick]; if (!url) return;
   const raw = await (await fetch(url)).blob(), p = c.p, story = c.ratio === '9:16', ratio = ['1:1', '4:5', '9:16'].includes(c.ratio) ? c.ratio : '4:5';
   const comp = c.comp && !edit ? await (await fetch(c.comp[c.pick])).blob() : null;   // 關視窗會釋放預覽網址，先拿
@@ -5843,31 +5911,31 @@ async function aimgUse(edit) {
 }
 // 存到電腦：輪播存整組，單張存選中的那張（有排字就存有字的）
 async function aimgSave(c) {
-  const n = c.slides ? aimgChosen(c).length : 1; if (!n) return toast('先點選要存的圖');
+  const many = c.slides || c.multi, n = many ? aimgChosen(c).length : 1; if (!n) return toast('先點選要存的圖');
   const dir = await pickSaveDir(n); if (dir === 'cancel') return;
   if (c.slides) { clearTimeout(c.sTimer); await aimgRecompose(c, true); }
-  if (aimg !== c) return;
-  const urls = c.slides ? aimgChosen(c) : [c.comp?.[c.pick] || c.images[c.pick]], d = stamp();
+  if (c.gone) return;
+  const urls = many ? aimgChosen(c) : [c.comp?.[c.pick] || c.images[c.pick]], d = stamp();
   if (!urls.length) return toast('先點選要存的圖');
-  const list = await Promise.all(urls.map(async (u, i) => ({ blob: await (await fetch(u)).blob(), name: c.slides ? `AI輪播-${d}-${i + 1}` : `AI製圖-${d}` })));
+  const list = await Promise.all(urls.map(async (u, i) => ({ blob: await (await fetch(u)).blob(), name: c.slides ? `AI輪播-${d}-${i + 1}` : many ? `AI製圖-${d}-${i + 1}` : `AI製圖-${d}` })));
   saveMany(list, dir); logRemote('trace', `AI 製圖存到電腦 ${list.length} 張`);
 }
 async function aimgUseSlides(c, video) {
-  clearTimeout(c.sTimer); await aimgRecompose(c, true);   // 剛改完字：先排好再加
-  if (aimg !== c) return;
+  if (!c.multi) { clearTimeout(c.sTimer); await aimgRecompose(c, true); }   // 剛改完字：先排好再加
+  if (c.gone) return;
   const chosen = aimgChosen(c); if (!chosen.length) return toast('先點選要用的圖');
   const p = c.p, story = c.ratio === '9:16' && !video;
   // 做成影片：用沒有字的原圖（滿版不會裁到字），字在影片裡一行一行跳出來
   const cards = tcCards(c.sText || ''), idx = (c.comp || []).map((_, i) => i).filter(i => !c.off?.has(i));
   const files = await Promise.all(video
     ? idx.map(async (i, k) => { const b = await (await fetch(c.images[i % c.images.length])).blob(); return new File([b], `AI影片圖${k + 1}.${b.type === 'image/png' ? 'png' : 'jpg'}`, { type: b.type || 'image/jpeg' }); })
-    : chosen.map(async (u, i) => new File([await (await fetch(u)).blob()], `AI輪播${i + 1}.jpg`, { type: 'image/jpeg' })));
+    : chosen.map(async (u, i) => { const b = await (await fetch(u)).blob(); return new File([b], `${c.multi ? 'AI製圖' : 'AI輪播'}${i + 1}.${b.type === 'image/png' ? 'png' : 'jpg'}`, { type: b.type || 'image/jpeg' }); }));
   closeAimg();
   const before = new Set(p.media.map(m => m.id));
   await addFiles(p, files, story ? { storyOnly: true, aiImg: true } : {});
   if (video) {
     const ids = p.media.filter(m => !before.has(m.id)).map(m => m.id);
-    return openSlide(p, { only: ids, cards: Object.fromEntries(ids.map((id, k) => [id, cards[idx[k]] || { title: '', body: '' }])) });
+    return openSlide(p, c.multi ? { only: ids } : { only: ids, cards: Object.fromEntries(ids.map((id, k) => [id, cards[idx[k]] || { title: '', body: '' }])) });
   }
   if (story) { p.storyEdit ||= { ver: 1, frames: {}, out: {} }; for (const m of p.media) if (!before.has(m.id)) p.storyEdit.frames[m.id] = { zoom: 1, ox: 0, oy: 0, fill: 'black', filter: 'none', layers: [] }; save(); }
   toast(`已加入 ${files.length} 張${story ? '（限動用）' : ''}`);
