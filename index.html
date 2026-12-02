@@ -496,6 +496,9 @@ h2 .mn-pop { left: auto; right: 0; }
 .cm-box textarea { min-height: 54px; font-size: 14px; }
 .cm-box .chips { gap: 6px; }
 .cm-box .chip { font-size: 12px; padding: 2px 10px; }
+.cm-emo { display: flex; flex-wrap: wrap; gap: 2px; }
+.cm-emo button { background: none; border: 0; font-size: 20px; line-height: 1; padding: 4px; border-radius: 8px; cursor: pointer; }
+.cm-emo button:hover { background: var(--line); }
 .need-scope { border: 1px solid rgba(245,166,35,.55); background: rgba(245,166,35,.12); border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 10px 0; }
 /* 文字卡片、九宮格、剪輯 */
 .tc-cards { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 8px; margin-top: 12px; }
@@ -2358,7 +2361,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1202";
+const APP_VERSION = "v1203";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -6640,6 +6643,7 @@ async function dupPost(src, label = '🔁 再發', extra = {}, quiet = false) {
   if (!quiet) toast('已經複製成新貼文，改一下再排程');
   return p;
 }
+const CM_EMO = ['❤️','😍','🥰','😊','😂','🙏','👍','👏','🙌','🔥','✨','🎉','💪','😘','🤗','😮','👀','💯','🌸','☺️'];
 function cmHtml(acc) {
   const c = insCtx, d = cmCache[acc.id]?.data;
   if (!d) return '';
@@ -6657,6 +6661,7 @@ function cmHtml(acc) {
       <div class="cm-on">在 ${x.media.permalink ? `<a href="${esc(x.media.permalink)}" target="_blank" rel="noopener">「${esc(x.media.text || '貼文')}」</a>` : `「${esc(x.media.text || '貼文')}」`}</div>
       ${x.replies.map(r => `<div class="cm-rep ${r.mine ? 'mine' : ''}"><b>@${esc(r.username)}</b> ${esc(r.text)}</div>`).join('')}
       ${c.open === x.id ? `<div class="cm-box"><textarea data-cmtext="${x.id}" placeholder="回覆 @${esc(x.username)}⋯"></textarea>
+        <div class="cm-emo">${CM_EMO.map(e => `<button type="button" data-cmemo="${e}">${e}</button>`).join('')}</div>
         <div class="chips">${quick.map((q, i) => `<button class="chip" data-cmq="${i}">${esc(q)}</button>`).join('')}<button class="link" data-cmeditq style="padding:0 4px">✏️ 常用回覆</button></div>
         ${c.editQuick ? `<textarea id="cmQuick" style="min-height:70px">${esc(quick.join('\n'))}</textarea><div class="row" style="justify-content:flex-end"><button id="cmQuickSave">儲存常用回覆</button></div>` : ''}
         <div class="row" style="justify-content:flex-end"><button class="link" data-cmclose>取消</button><button class="primary" data-cmsend="${x.id}">送出回覆</button></div></div>`
@@ -6671,6 +6676,7 @@ function cmBind(acc) {
   box.querySelectorAll('[data-cmclose]').forEach(b => b.onclick = () => { c.open = null; c.editQuick = false; renderIns(); });
   const ta = box.querySelector('[data-cmtext]');
   box.querySelectorAll('[data-cmq]').forEach(b => b.onclick = () => { const q = (S.quickReplies || QUICK_DEF)[+b.dataset.cmq]; ta.value = ta.value.trim() ? ta.value.trimEnd() + ' ' + q : q; ta.focus(); });
+  box.querySelectorAll('[data-cmemo]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => { const e = b.dataset.cmemo, i = ta.selectionStart ?? ta.value.length, j = ta.selectionEnd ?? i; ta.value = ta.value.slice(0, i) + e + ta.value.slice(j); ta.focus(); ta.selectionStart = ta.selectionEnd = i + e.length; }; });
   box.querySelectorAll('[data-cmeditq]').forEach(b => b.onclick = () => { const keep = ta?.value; c.editQuick = !c.editQuick; renderIns(); const t2 = box.querySelector('[data-cmtext]'); if (t2 && keep) t2.value = keep; });
   if ($('#cmQuickSave')) $('#cmQuickSave').onclick = () => {
     const keep = ta?.value;
