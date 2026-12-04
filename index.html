@@ -1342,7 +1342,7 @@ function settingsHtml(p) {
     if (opts.some(o => o.platform === 'ig' && o.kind === 'post')) parts.push(`<div class="set-row"><b>IG 貼文</b><span class="hint-s">${esc(igSummary(p))}</span><button class="link" id="igOptsOpen" style="color:var(--accent)">🎨 編輯貼文（照片、標註、協作者、地點）${p.postEdit?.done ? ' ✓' : ''}</button><button class="link" data-ppopen style="color:var(--accent)">👁 預覽</button></div>`);
     if (opts.some(o => o.platform === 'ig' && o.kind === 'story')) parts.push(`<div class="set-row"><b>IG 限動</b><span class="hint-s">按發送時會先打開限動編輯，確認畫面後才發</span><button class="link" data-seopen style="color:var(--accent)">🎨 編輯限動畫面</button>${p.media.length ? '<button class="link" data-spopen style="color:var(--accent)">👁 預覽</button>' : ''}</div>`);
     parts.push(verRows(p, opts.filter(o => !isStory(o)).map(o => o.platform)));
-    if (opts.some(o => o.platform === 'threads')) { const n = [...fullText(p, 'threads')].length, k = thParts(p).length; parts.push(`<div class="set-row"><b>Threads</b><span class="${k > TH_CHAIN_MAX ? 'warn-line' : 'hint-s'}" style="margin:0">文字 ${n} 字${k > 1 ? `・🧵 會接成 ${k} 則串文${k > TH_CHAIN_MAX ? `（最多 ${TH_CHAIN_MAX} 則）` : ''}` : '／500 字'}</span><button class="link" data-thopen style="color:var(--accent)">👁 預覽</button></div>`); }
+    if (opts.some(o => o.platform === 'threads')) { const n = [...fullText(p, 'threads')].length, k = thParts(p).length; parts.push(`<div class="set-row"><b>Threads</b><span class="${k > TH_CHAIN_MAX ? 'warn-line' : 'hint-s'}" style="margin:0">文字 ${n} 字${k > 1 ? `・🧵 會接成 ${k} 則串文${k > TH_CHAIN_MAX ? `（最多 ${TH_CHAIN_MAX} 則）` : ''}` : '／500 字'}</span><button class="link" data-thai style="color:var(--accent)">🧵 AI 拆成串文</button><button class="link" data-thopen style="color:var(--accent)">👁 預覽</button></div>`); }
     if (opts.some(o => o.platform === 'ig' && o.kind === 'post') && !postMedia(p).length) parts.push(`<p class="warn-line" style="margin:8px 0 0">IG 貼文一定要有圖片或影片${p.media.length ? '（純文字限動、拼貼只給限動用）' : ''}</p>`);
     if (opts.some(isStory) && !p.media.length) parts.push('<p class="warn-line" style="margin:8px 0 0">IG 限動要有圖片、影片，或在第 1 步做一張純文字限動</p>');
     return parts.join('');
@@ -1366,8 +1366,27 @@ function perTextHtml(p) {
   return `<div class="row" style="gap:10px;margin-bottom:6px;align-items:baseline;flex-wrap:wrap"><span class="hint-s grow">有寫的平台用專用文字；留空就用上面的文字。連結一樣接在最後面。</span>${aiBtn}</div>
     <div class="chips">${PER_TEXT.map(([id, label]) => `<button class="chip ${id === cur ? 'on' : ''} ${p.texts?.[id]?.trim() ? 'has' : ''}" data-pertab="${id}">${label}</button>`).join('')}</div>
     <textarea id="perTextArea" placeholder="${esc(PER_TEXT.find(x => x[0] === cur)[1])} 專用文字（留空＝用上面的文字）">${esc(v)}</textarea>
-    <div class="row" style="gap:12px;align-items:baseline"><div class="hint-s grow" id="perCount">${perCount(p)}</div></div>`;
+    <div class="row" style="gap:12px;align-items:baseline"><div class="hint-s grow" id="perCount">${perCount(p)}</div>${cur === 'threads' ? '<button class="link" data-thai style="color:var(--accent);padding:0">🧵 AI 拆成串文</button>' : ''}</div>`;
 }
+// AI 把文字拆成 Threads 串文（第一則吸引人、最後一則問大家），用 --- 分開放進 Threads 專用文字（算 1 次）
+async function thAiSplit(p, btn) {
+  const src = (p.texts?.threads?.trim() || p.text.trim()).replace(/\n[ \t]*-{3,}[ \t]*\n/g, '\n\n');
+  if (!src) return alert('先寫好要發的文字，AI 再幫你拆成串文。');
+  if (p.texts?.threads?.trim() && !confirm('會用 AI 拆好的串文蓋掉現在的 Threads 專用文字，確定嗎？')) return;
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'AI 拆串文中⋯（約 15 秒）';
+  try {
+    const r = await fetch(API + '/ai/thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: src }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
+    p.texts ||= {}; p.texts.threads = j.parts.slice(0, TH_CHAIN_MAX).join('\n---\n'); p.perOpen = true; p.perTab = 'threads'; save();
+    logRemote('trace', 'AI 拆串文 ' + j.parts.length);
+    toast(`拆成 ${Math.min(j.parts.length, TH_CHAIN_MAX)} 則串文，放在「Threads 專用文字」，用 --- 分開，可以自己改`);
+    if (active() === p) { if ($('#perText')) { $('#perText').innerHTML = perTextHtml(p); bindPerText(p); } renderBar(); refreshStepper(p); renderEditorSettings(p); }
+    openThPreview(p);
+  } catch (e) { alert('AI 沒拆成功：' + e.message); }
+  if (btn.isConnected) { btn.disabled = false; btn.textContent = old; }
+}
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-thai]'); if (b && active()) thAiSplit(active(), b); });
 const perCount = p => { const c = p.perTab || 'ig', n = [...(p.texts?.[c] || '')].length, max = c === 'threads' ? 500 : c === 'ig' ? 2200 : 0; return max ? `<span class="${n > max && c !== 'threads' ? 'warn-line' : ''}" style="margin:0">${n}／${max} 字${c === 'threads' && n > max ? '・全自動會接成串文' : ''}</span>` : ''; };
 // AI 把上面的文字改成各平台版本：有選發送對象就改那些平台，沒選就改 IG、Threads、Facebook
 function perAiPlats(p) {
@@ -1641,6 +1660,7 @@ function renderHome() {
     ${lr ? `<div class="card home-ok"><h2>${esc(lr.title)} <button class="link" id="homeOkClose">知道了</button></h2>
       <p style="margin:0">${esc(lr.text)}</p><p class="hint-s" style="margin:6px 0 0">已經送到伺服器了，網頁和電腦都可以關掉。發送結果會顯示在左邊「⏰ 已排程」那則貼文上。</p></div>` : ''}
     ${cmNewHtml()}
+    ${wkHtml()}
     ${fails.length ? `<div class="card home-warn"><h2>❌ 自動發有問題 <small>${fails.length} 則，點進去看原因</small> <button class="link" id="homeFailOk">知道了</button></h2>${fails.map(p => item(p)).join('')}</div>` : ''}
     ${cal ? calHtml() : `
     <div class="card"><h2>⏰ 已排程 <small>${sched.length} 則</small></h2>${sched.length ? sched.map(p => item(p)).join('') : '<p class="hint-s" style="margin:0">目前沒有排程的貼文。</p>'}</div>
@@ -1655,6 +1675,7 @@ function renderHome() {
   $('#homeBk').onclick = openBk;
   $('#homeLib').onclick = () => openLib();
   $('#homeEg').onclick = openEg;
+  wkBind();
   if ($('#homeCmOk')) $('#homeCmOk').onclick = () => { Object.keys(cmNew).forEach(cmMarkSeen); renderHome(); };
   $('#editor').querySelectorAll('[data-cmgo]').forEach(b => b.onclick = () => { S.insAcc = b.dataset.cmgo; save(); openIns('cm'); });
   $('#homeReport').onclick = () => openReport();
@@ -2408,7 +2429,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1208";
+const APP_VERSION = "v1209";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -6459,9 +6480,9 @@ function renderIns() {
   if (c.tab === 'ins') insBind(acc); else if (c.tab === 'mg') mgBind(acc); else { cmBind(acc); if (cmNew[acc.id]) cmMarkSeen(acc.id); }
 }
 // 每週成效摘要：最近 7 天發的貼文跟再前 7 天比；AI 給下週建議（算 1 次）
-function insWeek(ps) {
-  const now = Date.now(), W = 7 * 864e5;
-  const cur = ps.filter(x => x.time > now - W), prev = ps.filter(x => x.time <= now - W && x.time > now - 2 * W);
+function insWeek(ps, now = Date.now()) {
+  const W = 7 * 864e5;
+  const cur = ps.filter(x => x.time > now - W && x.time <= now), prev = ps.filter(x => x.time <= now - W && x.time > now - 2 * W);
   const sum = (l, k) => l.some(x => x[k] != null) ? l.reduce((s, x) => s + (x[k] || 0), 0) : null;
   const reachKey = ps.some(x => x.views != null) ? 'views' : 'reach';
   const keys = [['likes', '❤️ 讚'], ['comments', '💬 留言'], [reachKey, reachKey === 'views' ? '👁 觀看' : '觸及'], ['saved', '🔖 收藏'], ['shares', '🔁 分享']];
@@ -6481,19 +6502,22 @@ function insWeekHtml(acc, ps) {
     ${fresh ? `<p style="margin:10px 0 0;font-size:14px"><b>💡 下週建議</b> <small class="hint-s">${agoFmt(tips.at)}</small></p><ol>${tips.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : ''}
     <div class="row" style="margin-top:10px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="insWeekAi">✨ ${fresh ? '重新給建議' : 'AI 給下週建議'}</button><span class="ai-left">${aiLeftHtml()}</span></div></div>`;
 }
-async function insWeekAi(acc, btn) {
-  const d = S.insCache?.[acc.id]?.data; if (!d) return;
-  const w = insWeek(d.posts || []), snip = x => `${(x.text || '（沒有文字）').replace(/\s+/g, ' ').slice(0, 80)}（${x.kind || '貼文'}，${new Date(x.time).getHours()} 點發，讚 ${x.likes || 0}、留言 ${x.comments || 0}）`;
+// 下週建議（算 1 次 AI）：d＝成效資料、w＝insWeek 的結果
+async function insTipsGet(acc, d, w) {
+  const snip = x => `${(x.text || '（沒有文字）').replace(/\s+/g, ' ').slice(0, 80)}（${x.kind || '貼文'}，${new Date(x.time).getHours()} 點發，讚 ${x.likes || 0}、留言 ${x.comments || 0}）`;
   const list = w.cur.length ? w.ranked : [...w.prev].sort((a, b) => insScore(b) - insScore(a));
   const best = insBest(d.posts || []);
   const stats = { 本週則數: w.cur.length, 前一週則數: w.prev.length, ...Object.fromEntries(w.nums.map(x => [x.l.replace(/^\S+ /, ''), `${x.v}（前一週 ${x.p ?? '無'}）`])), 粉絲: d.followers, 互動最多時段: best?.slot?.l || '還看不出來', 互動最多星期: best?.day?.l || '還看不出來' };
+  const r = await fetch(API + '/ai/weekly', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform: acc.platform === 'ig' ? 'Instagram' : 'Threads', stats, top: list.slice(0, 3).map(snip), low: list.length > 3 ? list.slice(-2).map(snip) : [] }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
+  (S.insTips ||= {})[acc.id] = { at: Date.now(), tips: j.tips }; save();
+  return j.tips;
+}
+async function insWeekAi(acc, btn) {
+  const d = S.insCache?.[acc.id]?.data; if (!d) return;
   btn.disabled = true; btn.textContent = 'AI 分析中⋯（約 15 秒）';
-  try {
-    const r = await fetch(API + '/ai/weekly', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform: acc.platform === 'ig' ? 'Instagram' : 'Threads', stats, top: list.slice(0, 3).map(snip), low: list.length > 3 ? list.slice(-2).map(snip) : [] }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
-    (S.insTips ||= {})[acc.id] = { at: Date.now(), tips: j.tips }; save();
-  } catch (e) { alert('AI 沒給出建議：' + e.message); }
+  try { await insTipsGet(acc, d, insWeek(d.posts || [])); } catch (e) { alert('AI 沒給出建議：' + e.message); }
   if (insCtx) renderIns();
 }
 function insHtml(acc) {
@@ -6652,6 +6676,7 @@ function renderIdeas() {
     <textarea id="ideaText" style="min-height:70px" placeholder="想到什麼先記下來，也可以直接貼上圖片⋯">${esc(d.text)}</textarea>
     ${d.media.length ? `<div class="idea-files">${d.media.map(m => ltHtml({ media: [m] })).join('')}</div>` : ''}
     <div class="row" style="margin-top:8px;justify-content:space-between"><button id="ideaAddFile">📎 加圖片、影片</button><button class="primary" id="ideaSave">存進暫存區</button></div>
+    <div class="row" style="margin-top:10px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="ideaAi">✨ AI 依爆款出題</button><span class="hint-s grow">看你互動最好的貼文，想 10 個同類型的題目（用 1 次 AI）</span></div>
     ${list.length ? list.map(x => `<div class="idea-card">${ltHtml(x)}<div class="idea-body">
       <textarea data-ideatext="${x.id}" placeholder="（只有圖片，可以補幾個字）">${esc(x.text)}</textarea>
       <div class="row"><span class="hint-s">${new Date(x.at).getMonth() + 1}/${new Date(x.at).getDate()}${x.media.length ? `・${x.media.length} 個檔案` : ''}</span>
@@ -6661,6 +6686,7 @@ function renderIdeas() {
   t.oninput = e => { d.text = e.target.value; };
   t.onpaste = async e => { const fs = [...(e.clipboardData?.files || [])]; if (!fs.length) return; e.preventDefault(); d.media.push(...await ideaKeep(fs)); renderIdeas(); };
   $('#ideaAddFile').onclick = () => $('#ideaFile').click();
+  $('#ideaAi').onclick = e => ideasAi(e.currentTarget);
   $('#ideaSave').onclick = () => {
     if (!d.text.trim() && !d.media.length) return toast('先打幾個字或加一張圖');
     (S.ideas ||= []).push({ id: uid(), text: d.text.trim(), media: d.media, at: Date.now() });
@@ -6961,6 +6987,79 @@ function cmNewHtml() {
       return `<div class="hol-row"><b>${a?.platform === 'threads' ? 'Threads' : 'IG'}「${esc(x.text || '貼文')}」</b><span class="pill ask">+${x.add}</span><button class="link" data-cmgo="${x.acc}" style="color:var(--accent);white-space:nowrap">去看 →</button></div>`; }).join('')}</div>`;
 }
 
+// ===== 每週成效摘要（主畫面）：新的一週第一次打開網站，自動整理上週（週一～週日）跟再前一週比；AI 給下週 3 個建議（每個帳號算 1 次）=====
+// S.wk = { week 這週一, from 上週一, accs: [{ id, platform, username, n, pn, nums, best, tips }], closed }
+let wkBusy = false;
+const wkStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime(); };
+const wkLabel = a => { const s = new Date(a), e = new Date(a + 6 * 864e5); return `${s.getMonth() + 1}/${s.getDate()}～${e.getMonth() + 1}/${e.getDate()}`; };
+const wkAccs = () => autoAccounts.filter(a => S.more?.[a.platform]);
+async function insFetch(accId, maxAge = 6 * 3600e3) {
+  const c = S.insCache?.[accId];
+  if (c && Date.now() - c.at < maxAge) return c.data;
+  const data = await apiCall('/api/insights?account=' + encodeURIComponent(accId));
+  (S.insCache ||= {})[accId] = { at: Date.now(), data }; save();
+  return data;
+}
+async function wkTick() {
+  const a = wkStart(), accs = wkAccs();
+  if (!session || wkBusy || !accs.length || S.wk?.week === a) return;
+  wkBusy = true;
+  const out = { week: a, from: a - 7 * 864e5, accs: [] };
+  let ok = 0;
+  try {
+    for (const acc of accs) {
+      let d; try { d = await insFetch(acc.id); ok++; } catch { continue; }
+      const w = insWeek(d?.posts || [], a);
+      if (!w.cur.length && !w.prev.length) continue;
+      const row = { id: acc.id, platform: acc.platform, username: acc.username, n: w.cur.length, pn: w.prev.length, nums: w.nums,
+        best: w.best && { text: (w.best.text || '（沒有文字）').split('\n')[0].slice(0, 40), likes: w.best.likes, comments: w.best.comments, permalink: w.best.permalink || '' } };
+      try { row.tips = await insTipsGet(acc, d, w); } catch {}
+      out.accs.push(row);
+    }
+  } finally { wkBusy = false; }
+  if (!ok) return;   // 都讀不到（沒網路）：下次再試
+  S.wk = out; save();
+  if (!active() && $('#editor .home')) renderHome();
+}
+const wkChg = (v, p) => !p || v === p ? '' : `<span class="${v > p ? 'up' : 'down'}">${v > p ? '↑' : '↓'}${Math.round(Math.abs(v - p) / p * 100)}%</span>`;
+function wkHtml() {
+  const w = S.wk;
+  if (!w || w.closed || !w.accs?.length || w.week !== wkStart()) return '';
+  return `<div class="card"><h2>📅 上週成效 <small>${wkLabel(w.from)}，跟再前一週比</small> <button class="link" id="homeWkOk">知道了</button></h2>
+    ${w.accs.map(r => `<div class="ins-week"><h4>${r.platform === 'ig' ? 'IG' : 'Threads'} @${esc(r.username)}</h4>
+      <div class="wk-nums"><span>發了 <b>${r.n}</b> 則${r.pn ? ` <small class="hint-s">（前一週 ${r.pn} 則）</small>` : ''}</span>${r.nums.map(x => `<span>${x.l} <b>${nFmt(x.v)}</b> ${wkChg(x.v, x.p)}</span>`).join('')}</div>
+      ${r.best ? `<p style="margin:8px 0 0;font-size:14px">🏆 最好的一則：${r.best.permalink ? `<a href="${esc(r.best.permalink)}" target="_blank" rel="noopener" style="color:var(--accent)"><b>${esc(r.best.text)}</b></a>` : `<b>${esc(r.best.text)}</b>`} <span class="hint-s">❤️ ${nFmt(r.best.likes)}・💬 ${nFmt(r.best.comments)}</span></p>` : '<p class="hint-s" style="margin:8px 0 0">上週沒有發文。</p>'}
+      ${r.tips?.length ? `<p style="margin:10px 0 0;font-size:14px"><b>💡 下週建議</b></p><ol>${r.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : ''}
+      <div class="row" style="margin-top:8px"><button class="link" data-wkins="${r.id}" style="color:var(--accent);padding:0">看完整成效報表 →</button></div></div>`).join('')}</div>`;
+}
+function wkBind() {
+  if ($('#homeWkOk')) $('#homeWkOk').onclick = () => { S.wk.closed = true; save(); renderHome(); };
+  $('#editor').querySelectorAll('[data-wkins]').forEach(b => b.onclick = () => { S.insAcc = b.dataset.wkins; save(); openIns('ins'); });
+}
+
+// ===== AI 依爆款出題：拿各帳號互動最好的貼文，AI 想 10 個同類型題目，放進靈感暫存（算 1 次）=====
+async function ideasAi(btn) {
+  const accs = autoAccounts;
+  if (!session || !accs.length) return alert('要先連結 IG 或 Threads 全自動帳號，AI 才看得到你哪些貼文成效最好。');
+  btn.disabled = true; btn.textContent = '讀取成效中⋯';
+  try {
+    const all = [];
+    for (const acc of accs) { try { const d = await insFetch(acc.id, 24 * 3600e3); (d?.posts || []).forEach(x => all.push({ ...x, plat: acc.platform })); } catch {} }
+    const top = all.filter(x => (x.text || '').trim() && insScore(x) > 0).sort((a, b) => insScore(b) - insScore(a)).slice(0, 6);
+    if (!top.length) throw new Error('還沒有有互動的貼文，發幾則之後再試');
+    const snip = x => `${x.text.replace(/\s+/g, ' ').slice(0, 120)}（${x.plat === 'ig' ? 'IG' : 'Threads'}，讚 ${x.likes || 0}、留言 ${x.comments || 0}${x.views != null ? '、觀看 ' + x.views : ''}）`;
+    btn.textContent = 'AI 出題中⋯（約 15 秒）';
+    const r = await fetch(API + '/ai/ideas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ top: top.map(snip), have: (S.ideas || []).map(x => (x.text || '').split('\n')[0]).filter(Boolean), brand: S.brand || '' }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
+    const at = Date.now();
+    (S.ideas ||= []).push(...j.ideas.map((x, i) => ({ id: uid(), text: x.hook ? `${x.t}\n${x.hook}` : x.t, media: [], at: at - i, ai: true })));
+    save(); renderList(); if (!active()) renderHome();
+    toast(`AI 想了 ${j.ideas.length} 個題目，放在靈感暫存區`);
+  } catch (e) { alert('AI 沒想出題目：' + e.message); }
+  if ($('#ideaModal').classList.contains('open')) renderIdeas();
+}
+
 // ===== 素材庫：加進貼文的照片影片自動收進來，之後做新貼文可以直接挑 =====
 // S.lib = [{ id, name, type, size, at }]；檔案存在 IndexedDB 的 media（id 以 lib_ 開頭）
 const LIB_MAX = 300, LIB_VIDEO_MAX = 60 * 1024 * 1024;
@@ -7243,16 +7342,17 @@ $('#openBrand').onclick = openBrand;
 let mfCtx = null;
 const familyOf = p => p.family ? S.posts.filter(q => q !== p && q.family === p.family && !q.serverPost && !listStatus(q).finished) : [];
 function openMf(p) {
-  mfCtx = { p, story: postMedia(p).length > 0, reels: ssPhotos(p).length > 0, threads: !!p.text.trim(), busy: '' };
+  mfCtx = { p, story: postMedia(p).length > 0, reels: ssPhotos(p).length > 0, threads: !!p.text.trim(), carousel: !!p.text.trim(), busy: '' };
   $('#mfModal').classList.add('open'); renderMf();
 }
 function closeMf() { mfCtx = null; $('#mfModal').classList.remove('open'); }
 function renderMf() {
-  const c = mfCtx, p = c.p, has = postMedia(p).length, ph = ssPhotos(p).length, txt = !!p.text.trim(), ok = { story: has > 0, reels: ph > 0, threads: txt };
+  const c = mfCtx, p = c.p, has = postMedia(p).length, ph = ssPhotos(p).length, txt = !!p.text.trim(), ok = { story: has > 0, reels: ph > 0, threads: txt, carousel: txt };
   const opt = (k, title, desc, why) => `<label class="mf-opt ${ok[k] ? '' : 'off'}"><input type="checkbox" data-mf="${k}" ${ok[k] && c[k] ? 'checked' : ''} ${ok[k] ? '' : 'disabled'}><span><b>${title}</b><br><span class="hint-s">${ok[k] ? desc : why}</span></span></label>`;
   $('#mfBody').innerHTML = c.busy ? `<div class="ai-wait">${esc(c.busy)}</div>` : `<p class="hint-s" style="margin-top:0">用這則的文字和照片，另外做出其他格式。新做的會出現在左邊清單，跟這則是「同一組」，排程時可以一起排在同一個時間。</p>
     ${opt('story', '📱 限動版（9:16）', `另外建一則限動，用同樣的 ${has} 個照片影片；之後可以到「編輯限動畫面」加字`, '要先加入照片或影片')}
     ${opt('reels', '🎬 Reels 版（照片變影片＋配樂）', `另外建一則貼文，把 ${ph} 張照片做成 9:16 影片，接著選音樂`, '要先加入照片')}
+    ${opt('carousel', '🖼 IG 輪播圖卡（AI 製圖）', '另外建一則貼文，AI 照這則的文字畫 3～6 張有字的圖卡（每張用 1 次 AI，畫之前可以先看設定）', '要先寫文字')}
     ${opt('threads', '🧵 Threads 短版文字', p.texts?.threads?.trim() ? '已經有 Threads 專用文字，勾選會用 AI 重寫（用 1 次 AI）' : 'AI 改寫成適合 Threads 的短版，放進這則的「Threads 專用文字」（用 1 次 AI）', '要先寫文字')}
     <div class="send"><div class="nav"><button class="link" id="mfCancel">取消</button><button class="primary" id="mfGo">建立</button></div></div>`;
   if (c.busy) return;
@@ -7261,7 +7361,7 @@ function renderMf() {
   $('#mfGo').onclick = () => mfRun(ok);
 }
 async function mfRun(ok) {
-  const c = mfCtx, p = c.p, want = ['story', 'reels', 'threads'].filter(k => c[k] && ok[k]);
+  const c = mfCtx, p = c.p, want = ['story', 'reels', 'carousel', 'threads'].filter(k => c[k] && ok[k]);
   if (!want.length) return toast('請至少勾一項');
   p.family ||= uid();
   const made = [], base = (p.name || '').trim();
@@ -7290,12 +7390,24 @@ async function mfRun(ok) {
     reels.media = reels.media.filter(m => !m.storyOnly && !isVideo(m));
     made.push('Reels 版');
   }
+  let car = null;
+  if (want.includes('carousel')) {
+    car = await dupPost(p, '🖼 輪播版', { family: p.family, name: base ? base + '（輪播）' : '', postEdit: null, storyEdit: null, time: p.time || null }, true);
+    car.media.forEach(dropMedia); car.media = [];
+    made.push('IG 輪播版');
+  }
   save(); closeMf();
   if (reels) {
     Object.assign(ssSet(), { ratio: '9:16', replace: true }); save();
     S.activeId = reels.id; save(); renderAll();
     toast(`已建立：${made.join('、')}。接著選音樂，按「製作影片」`);
     openSlide(reels);
+    if (car) setTimeout(() => toast('IG 輪播版在左邊清單，打開後按「🎨 沒有圖？做一張」→「打字生成圖片」畫圖卡'), 4000);
+  } else if (car) {
+    Object.assign(S.aimg ||= { mode: 'new', style: 'photo', editStyle: 'water', ratio: '4:5' }, { withText: true, slides: true });
+    S.activeId = car.id; save(); renderAll();
+    toast(`已建立：${made.join('、')}。確認設定後按「✨ 做輪播圖」`);
+    openAimg(car, 'new');
   } else { renderAll(); toast(`已建立：${made.join('、')}${want.includes('story') ? '，在左邊清單' : ''}`); }
 }
 
@@ -7478,8 +7590,8 @@ window.addEventListener('popstate', e => {
   setInterval(() => { checkDue(); if (!send && !batch) renderList(); }, 15e3);
   checkDue();
   refreshServerPosts(); setInterval(refreshServerPosts, 30e3);
-  setTimeout(() => { cmPoll(); egTick(); }, 3000);
-  setInterval(cmPoll, 20 * 60e3); setInterval(egTick, 60 * 60e3);
+  setTimeout(() => { cmPoll(); egTick(); }, 3000); setTimeout(wkTick, 8000);
+  setInterval(cmPoll, 20 * 60e3); setInterval(() => { egTick(); wkTick(); }, 60 * 60e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshServerPosts(); });
   // 「開啟成效和留言」回來：記住這個平台要帶著多的權限，並直接打開成效報表
   const more = dbOk && (h.has('ms_linked') || h.has('ms_error')) ? await DB.get('kv', 'pendingMore').catch(() => null) : null;
