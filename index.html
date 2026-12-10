@@ -466,6 +466,8 @@ h2 .mn-pop { left: auto; right: 0; }
 .ins-tile b { display: block; font-size: 22px; }
 .ins-tile small { color: var(--sub); font-size: 12px; }
 .ins-best { border: 1px solid var(--soft-line); background: var(--soft); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.ins-best + .ins-best { margin-top: 10px; }
+.ht-rank { display: inline-block; margin: 2px 12px 2px 0; }
 .ins-bars { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; font-size: 12px; margin-top: 8px; }
 .ins-bars i { display: block; height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
 .ins-post { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -2213,7 +2215,7 @@ function startSend(p) {
   p.reminded = true; save(); renderAll();
   renderSend(); $('#sendModal').classList.add('open');
 }
-$('#startSend').onclick = () => active() && startSend(active());
+$('#startSend').onclick = () => { const p = active(); if (p && preCheckOk(p, postTargets(p).map(t => platformOf(t.type)?.id))) startSend(p); };
 function renderSend() {
   const { post: p, list, i, did } = send;
   const box = $('#sendBox');
@@ -2429,7 +2431,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1209";
+const APP_VERSION = "v1210";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -2517,6 +2519,81 @@ async function toJpeg(blob) {
 }
 const isStory = o => o.platform === 'ig' && o.kind === 'story';
 const mediaInfo = p => p.media.map(m => `${m.type || '?'}`).join(',');
+// ===== 發文前自動檢查：錯字、廣告容易出問題的字、日期星期對不上、價格前後不一、範本沒填完、hashtag 太多 =====
+// 只在本機比對，不用 AI；有問題才跳出來問，沒問題就照常發
+const PC_TYPO = { 因該: '應該', 一但: '一旦', 在接再厲: '再接再厲', 再接再勵: '再接再厲', 迫不急待: '迫不及待', 按耐不住: '按捺不住', 既使: '即使', 即然: '既然', 莫明其妙: '莫名其妙',
+  美輪美煥: '美輪美奐', 走頭無路: '走投無路', 一股作氣: '一鼓作氣', 默守成規: '墨守成規', 目不暇及: '目不暇給', 名信片: '明信片', 消遙: '逍遙', 再所難免: '在所難免', 不徑而走: '不脛而走',
+  談笑風聲: '談笑風生', 金壁輝煌: '金碧輝煌', 蓬壁生輝: '蓬蓽生輝', 煥然一心: '煥然一新', 優惠卷: '優惠券', 折價卷: '折價券', 禮卷: '禮券', 抵用卷: '抵用券', 現金卷: '現金券', 兌換卷: '兌換券',
+  沙法: '沙發', 渡假村: '度假村', 一昧: '一味', 心理準被: '心理準備', 不加思索: '不假思索', 好不容意: '好不容易', 令人嘆為觀之: '令人嘆為觀止', 嘆為觀之: '嘆為觀止',
+  恭喜發材: '恭喜發財', 營業峙間: '營業時間', 敬請期代: '敬請期待', 敬請期侍: '敬請期待' };
+const PC_AD = /最便宜|最低價|全台最低|全網最低|史上最低|全台第一|業界第一|銷售第一|第一品牌|全台唯一|業界唯一|NO\.?\s?1\b|保證(?:有效|見效|改善|一定|不會)|零風險|根治|療效|治療|醫療級|改善(?:失眠|酸痛|腰痛|背痛|脊椎|駝背|過敏)|矯正(?:脊椎|駝背)|防癌|抗癌|殺菌率/gi;
+const PC_DATE = /(?<![\d/／.])(\d{1,2})\s*[/／月]\s*(\d{1,2})\s*日?/g;
+const PC_PRICE = /(?:NT\$?|\$|＄)\s*([\d,]{2,})|([\d,]{3,})\s*元/g;
+const pcNum = s => +String(s).replace(/,/g, '');
+// 日期最接近 base 的那一年
+function pcYearDate(m, d, base) {
+  return [-1, 0, 1].map(k => new Date(base.getFullYear() + k, m - 1, d)).filter(x => x.getMonth() === m - 1).sort((a, b) => Math.abs(a - base) - Math.abs(b - base))[0];
+}
+function preCheck(p, plats) {
+  const base = p.time && new Date(p.time) > Date.now() ? new Date(p.time) : new Date(), day0 = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const name = { ig: 'IG', threads: 'Threads', fb: 'Facebook', line: 'LINE', x: 'X' };
+  const texts = [], seen = new Map();
+  for (const pl of [...new Set(plats)].filter(Boolean)) {
+    const t = pl === 'ig' ? [igCaption(p), igFirstText(p)].filter(Boolean).join('\n') : pl === 'threads' ? thBody(p) : fullText(p, pl);
+    if (!t?.trim()) continue;
+    const k = pl === 'ig' || pl === 'threads' ? pl + '|' + t : textKey(p, pl) + '|' + t;
+    if (seen.has(k)) { seen.get(k).label += '、' + (name[pl] || pl); continue; }
+    const x = { pl, t, label: name[pl] || pl }; seen.set(k, x); texts.push(x);
+  }
+  if (!texts.length) return [];
+  const multi = new Set(texts.map(x => x.t)).size > 1, where = x => multi ? `（${x.label}）` : '';
+  const out = [], once = new Set(), add = s => { if (!once.has(s)) { once.add(s); out.push(s); } };
+  const ctx = (t, i, n) => t.slice(Math.max(0, i - 6), i + n + 6).replace(/\s+/g, ' ').trim();
+  const holes = new Set([...TPL_DEFAULT.map(x => x[1]), ...(S.templates || []).map(x => x.text || '')].flatMap(s => s.match(/【[^】\n]{1,20}】/g) || []));
+  for (const x of texts) {
+    const t = x.t;
+    for (const [w, ok] of Object.entries(PC_TYPO)) { if (ok && t.includes(w)) add(`錯字？「${w}」應該是「${ok}」${where(x)}`); }
+    for (const m of t.matchAll(PC_AD)) add(`「${m[0]}」這類說法容易被認定誇大或不實廣告：…${ctx(t, m.index, m[0].length)}…${where(x)}`);
+    for (const h of holes) if (t.includes(h)) add(`範本還沒填：「${h}」${where(x)}`);
+    if (/X{3,}|O{3,}|○{2,}|〇{2,}/.test(t)) add(`好像還有沒填的地方（XXX、OOO）${where(x)}`);
+    // 日期後面寫了星期：看星期對不對
+    for (const m of t.matchAll(/(?<![\d/／.])(\d{1,2})\s*[/／月]\s*(\d{1,2})\s*日?\s*[（(]\s*(?:週|周|星期|禮拜)?\s*([一二三四五六日天])\s*[)）]/g)) {
+      const dt = pcYearDate(+m[1], +m[2], base); if (!dt) continue;
+      const real = '日一二三四五六'[dt.getDay()];
+      if (real !== m[3].replace('天', '日')) add(`日期和星期對不上：${m[1]}/${m[2]} 是星期${real}，文中寫「${m[3]}」${where(x)}`);
+    }
+    // 截止日已經過了
+    for (const m of t.matchAll(/(?<![\d/／.])(\d{1,2})\s*[/／月]\s*(\d{1,2})\s*日?\s*(?:[（(][^)）]{1,4}[)）])?\s*(?:\d{1,2}[:：]\d{2}\s*)?(?:截止|為止|止|結束)/g)) {
+      const dt = pcYearDate(+m[1], +m[2], base);
+      if (dt && dt < day0) add(`「${m[0].trim()}」已經過了（發文時間是 ${base.getMonth() + 1}/${base.getDate()}）${where(x)}`);
+    }
+    // 原價、特價寫反
+    const orig = t.match(/(?:原價|定價|市價|建議售價)[^\d\n]{0,5}([\d,]{2,})/), sale = t.match(/(?:特價|優惠價|活動價|折後|只要|下殺|限時價)[^\d\n]{0,5}([\d,]{2,})/);
+    if (orig && sale && pcNum(sale[1]) >= pcNum(orig[1])) add(`價格怪怪的：原價 ${orig[1]}，優惠價 ${sale[1]} 沒有比較便宜${where(x)}`);
+    // hashtag 數量
+    const tags = ppTags(t).length;
+    if (x.pl === 'ig' && tags > 5) add(`IG 有 ${tags} 個 hashtag：IG 已開始限制每則最多 5 個，超過可能會被拿掉或發不出去`);
+    if (x.pl === 'threads' && tags > 1 && !thNoTag(p)) add(`Threads 有 ${tags} 個 #：Threads 一則只有第 1 個會變成主題標籤，其他會變普通文字`);
+  }
+  // 各平台版本的價格、日期跟共用文字對不上（AI 改寫或手動改的時候寫錯）
+  const main = p.text || '', pick = (re, t) => new Set([...t.matchAll(re)].map(m => re === PC_PRICE ? pcNum(m[1] || m[2]) : `${+m[1]}/${+m[2]}`));
+  if (main.trim()) for (const [re, what, fmt] of [[PC_PRICE, '價格', v => '$' + v.toLocaleString()], [PC_DATE, '日期', v => v]]) {
+    const a = pick(re, main); if (!a.size) continue;
+    for (const x of texts) {
+      if (x.t.includes(main.trim())) continue;
+      const bad = [...pick(re, x.t)].filter(v => !a.has(v));
+      if (bad.length) add(`${x.label} 版的${what}「${bad.map(fmt).join('、')}」跟共用文字（${[...a].map(fmt).join('、')}）不一樣`);
+    }
+  }
+  return out;
+}
+// 有問題就問要不要照樣送出；true＝繼續
+function preCheckOk(p, plats) {
+  const list = preCheck(p, plats);
+  if (!list.length) return true;
+  logRemote('trace', `發文前檢查：${list.length} 個提醒`);
+  return confirm(`🔍 發出前檢查，有 ${list.length} 個地方可以再看一下：\n\n${list.slice(0, 8).map(s => '・' + s).join('\n')}${list.length > 8 ? `\n…還有 ${list.length - 8} 個` : ''}\n\n按「確定」照樣送出，按「取消」回去修改。`);
+}
 async function submitAuto(p) {
   const opts = autoSelected(p);
   logRemote('trace', `按自動發 對象=${opts.map(o => o.label).join('+')} 檔案=${mediaInfo(p)} 時間=${p.time || '現在'}`);
@@ -2529,6 +2606,7 @@ async function submitAuto(p) {
   if (needMore.length && !confirm(`${needMore.map(x => x[1]).join('、')}要先開啟權限：到「⚡ 自動發帳號」按「開啟 ${needMore.map(x => x[0] === 'ig' ? 'IG' : 'Threads').join('、')} 成效和留言」。\n\n沒開的話，貼文還是會發，只是${needMore.map(x => x[1]).join('、')}會發不出去。\n\n要直接送出嗎？（已經開過權限就按確定）`)) return;
   if (postMedia(p).length > 20) { toast('自動發最多 20 個圖片影片'); logRemote('trace', '擋下：超過 20 個'); return alert('⚠️ 還沒送出\n\n自動發貼文最多 20 個圖片影片'); }
   if (opts.some(isStory) && p.media.length > 10) { toast('限動一次最多 10 則'); return alert('⚠️ 還沒送出\n\n限動一次最多 10 則'); }
+  if (!preCheckOk(p, opts.map(o => o.platform))) return logRemote('trace', '發文前檢查：回去修改');
   // 送出前每個平台各看一次自己的預覽：IG 貼文 → Threads → IG 限動；都確認了才送出
   if (CONFIRM_STEPS.some(([, f]) => opts.some(f))) return confirmFrom(p, opts, 0);
   const when = autoWhen(p);
@@ -6238,7 +6316,7 @@ async function htAiGo() {
   try {
     const image = !text && ph ? await aiImage(ph).catch(() => '') : '';
     const r = await fetch(API + '/ai/hashtags', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, image, have: (p.text.match(/#[^\s#]+/g) || []).join(' ') }) });
+      body: JSON.stringify({ text, image, have: (p.text.match(/#[^\s#]+/g) || []).join(' '), good: insGoodTags() }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || '連不上 AI，請檢查網路');
     c.ai = { tags: j.tags, off: new Set() };
@@ -6259,7 +6337,7 @@ function renderTags() {
         <p class="hint-s" id="tagN" style="margin:4px 0 0"></p></div>
       <div class="full row" style="justify-content:flex-end">${sets.length ? '<button class="link" id="tagCancel">取消</button>' : ''}<button class="primary" id="tagSave">儲存</button></div></div>`
       : '<div class="row" style="margin-top:12px"><button id="tagNew">＋ 新增一組</button></div>'}
-    <p class="hint-s">IG 一則最多 30 個 hashtag，加之前網站會幫你檢查。</p>`;
+    <p class="hint-s">IG 已開始限制每則最多 5 個 hashtag，建議挑最相關的 5 個以內。</p>`;
   const box = $('#tagBody');
   $('#htGo').onclick = htAiGo;
   box.querySelectorAll('[data-htai]').forEach(b => b.onclick = () => { const i = +b.dataset.htai; c.ai.off.has(i) ? c.ai.off.delete(i) : c.ai.off.add(i); renderTags(); });
@@ -6442,6 +6520,32 @@ const nFmt = v => v == null ? '—' : v >= 10000 ? (v / 10000).toFixed(1).replac
 const agoFmt = t => { const s = (Date.now() - t) / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} 分鐘前` : s < 86400 ? `${Math.round(s / 3600)} 小時前` : s < 86400 * 30 ? `${Math.round(s / 86400)} 天前` : new Date(t).toLocaleDateString(); };
 // 最佳發文時段：用最近貼文的互動（讚、留言、收藏、分享）算平均，跟整體平均比
 const INS_SLOTS = [[6, 9, '早上 6～9 點'], [9, 12, '上午 9～12 點'], [12, 15, '中午 12～3 點'], [15, 18, '下午 3～6 點'], [18, 21, '晚上 6～9 點'], [21, 24, '晚上 9～12 點'], [0, 6, '半夜 12～6 點']];
+// Hashtag 成效排行：同一個標籤至少用過 2 次才算；v＝用這個標籤的貼文平均互動 ÷ 全部平均
+function insTagRank(posts) {
+  const ok = posts.filter(x => x.text);
+  if (ok.length < 4) return null;
+  const avg = posts.reduce((s, x) => s + insScore(x), 0) / posts.length || 1, m = new Map();
+  for (const x of ok) for (const t of new Set((x.text.match(/#[^\s#@，。！？、,.!?]+/g) || []).map(t => t.toLowerCase()))) {
+    const r = m.get(t) || { t, n: 0, s: 0 }; r.n++; r.s += insScore(x); m.set(t, r);
+  }
+  const rows = [...m.values()].filter(r => r.n >= 2).map(r => ({ ...r, v: r.s / r.n / avg })).sort((a, b) => b.v - a.v);
+  return rows.length ? { good: rows.filter(r => r.v >= 1.1).slice(0, 8), bad: rows.filter(r => r.v < 0.7).slice(-5).reverse(), all: rows } : null;
+}
+// 所有帳號成效好的標籤（AI 推薦標籤時優先用）
+function insGoodTags() {
+  const m = new Map();
+  for (const c of Object.values(S.insCache || {})) for (const r of insTagRank(c?.data?.posts || [])?.good || []) if (!m.has(r.t) || m.get(r.t) < r.v) m.set(r.t, r.v);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15).map(x => x[0]);
+}
+function insTagHtml(ps) {
+  const r = insTagRank(ps);
+  if (!r) return '<div class="ins-best">🏷 <b>Hashtag 成效</b>：同一個標籤要用過 2 次以上才比得出來，多發幾則之後這裡會排出哪些標籤最有用。</div>';
+  const row = x => `<span class="ht-rank"><b>${esc(x.t)}</b> <span class="hint-s">${x.n} 則・${x.v >= 1 ? '平均的 ' + x.v.toFixed(1) + ' 倍' : '只有平均的 ' + Math.round(x.v * 100) + '%'}</span></span>`;
+  return `<div class="ins-best">🏷 <b>Hashtag 成效</b>
+    ${r.good.length ? `<div style="margin-top:6px">👍 帶來比較多互動：${r.good.map(row).join('')}</div>` : '<div class="hint-s" style="margin-top:6px">目前沒有特別突出的標籤。</div>'}
+    ${r.bad.length ? `<div style="margin-top:6px">👎 幾乎沒幫助，可以換掉：${r.bad.map(row).join('')}</div>` : ''}
+    <p class="hint-s" style="margin:6px 0 0">依用過 2 次以上的標籤計算（共 ${r.all.length} 個）；按「# 標籤」→「✨ AI 推薦標籤」時，會優先用表現好的。</p></div>`;
+}
 function insBest(posts) {
   const ok = posts.filter(x => x.time);
   if (ok.length < 6) return null;
@@ -6536,6 +6640,7 @@ function insHtml(acc) {
       <details style="margin-top:6px"><summary class="hint-s" style="cursor:pointer">看各時段</summary>${bars(best.slots)}${bars(best.days)}</details>
       <p class="hint-s" style="margin:6px 0 0">依最近 ${best.n} 則貼文的讚、留言、收藏、分享計算；排程時可以挑這個時段。</p>`
       : '🕒 最近的貼文不到 6 則，還算不出最佳發文時段。'}</div>
+    ${insTagHtml(ps)}
     <div class="chips" style="margin:14px 0 4px"><button class="chip ${c.sort === 'new' ? 'on' : ''}" data-inssort="new">最新</button><button class="chip ${c.sort === 'top' ? 'on' : ''}" data-inssort="top">🔥 互動最多</button></div>
     ${list.map(x => `<div class="ins-post">
       ${x.thumb ? `<img class="ins-thumb" src="${esc(x.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="ins-thumb">${x.kind === 'text' ? '💬' : '🖼️'}</div>`}
