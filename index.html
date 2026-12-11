@@ -2417,8 +2417,14 @@ document.addEventListener('click', () => setTimeout(() => { if (aiLeft != null) 
 function setAiLeft(v) { aiLeft = v; document.querySelectorAll('.ai-left').forEach(e => { e.innerHTML = aiLeftHtml(); e.classList.toggle('out', v <= 0); }); }
 function aiQuotaInit() {
   if (aiQuotaAsked) return; aiQuotaAsked = true;
-  fetch(API + '/ai/quota').then(r => r.ok ? r.json() : null).then(j => { if (j && aiLeft == null) setAiLeft(j.left); }).catch(() => { aiQuotaAsked = false; });
+  fetch(API + '/ai/quota').then(r => r.ok ? r.json() : null).then(j => {
+    if (j && aiLeft == null) setAiLeft(j.left);
+    if (j && !!j.muse !== !!S.museOn) { S.museOn = !!j.muse; save(); }
+  }).catch(() => { aiQuotaAsked = false; });
 }
+// 進階 AI（Meta Muse，伺服器有設定金鑰才有）：修照片、去背、講話寫文案、看整支影片、結合近期話題
+const museReady = () => !!S.museOn;
+setTimeout(aiQuotaInit, 1500);
 { const f0 = window.fetch.bind(window);
   window.fetch = async (u, o) => { const r = await f0(u, o);
     try { if (typeof u === 'string' && u.startsWith(API + '/ai/')) { const v = r.headers.get('X-AI-Left'); if (v != null && v !== '') setAiLeft(+v); } } catch {}
@@ -2431,7 +2437,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1210";
+const APP_VERSION = "v1211";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -4437,17 +4443,18 @@ function renderAi() {
   const { p, versions, busy, styles } = aiCtx, a = p.ai, ph = aiCover(p);
   const chips = (list, cur, key) => list.map(([v, label]) => `<button class="chip ${cur === v ? 'on' : ''}" data-${key}="${v}">${label}</button>`).join('');
   $('#aiBody').innerHTML = `
-    <label class="field" for="aiTopic">想寫什麼？隨手打幾個重點（有照片的話可以不打，AI 看圖寫）</label>
+    <div class="row" style="justify-content:space-between;align-items:flex-end;gap:8px"><label class="field" for="aiTopic">想寫什麼？隨手打幾個重點（有照片的話可以不打，AI 看圖寫）</label>${museReady() ? `<button class="${aiCtx.rec ? 'primary' : 'ai-btn'}" id="aiVoice" ${busy ? 'disabled' : ''} style="flex:none">${aiCtx.rec ? '⏹ 講完了' : '🎤 用講的'}</button>` : ''}</div>
+    ${aiCtx.rec ? '<p class="hint-s" style="margin:4px 0 6px">🔴 錄音中⋯講完按「講完了」，AI 會把你說的整理成文案（最長 3 分鐘）</p>' : ''}
     <textarea id="aiTopic" style="min-height:70px" placeholder="例如：週末去台南吃美食／新品到貨、雙11 85折">${esc(a.topic)}</textarea>
     <label class="field" style="margin-top:12px">語氣</label>
     <div class="chips">${chips(AI_TONES, a.tone, 'tone')}</div>
     <label class="field" style="margin-top:12px">要發在哪裡（長短和寫法會不一樣）</label>
     <div class="chips">${chips(AI_PLACES, a.place, 'place')}</div>
-    ${ph ? `<label class="row" style="margin-top:12px;gap:8px;font-size:14px;cursor:pointer"><input type="checkbox" id="aiPhoto" style="width:auto" ${a.photo ? 'checked' : ''}> 讓 AI 看${isVideo(ph) ? '影片畫面' : '第一張照片'}，依內容來寫</label>` : ''}
+    ${ph ? `<label class="row" style="margin-top:12px;gap:8px;font-size:14px;cursor:pointer"><input type="checkbox" id="aiPhoto" style="width:auto" ${a.photo ? 'checked' : ''}> 讓 AI 看${isVideo(ph) ? (museReady() ? '整支影片（畫面和聲音）' : '影片畫面') : '第一張照片'}，依內容來寫</label>` : ''}
     <label class="field" for="aiBrand" style="margin-top:12px">固定放在文末的資訊（選填，例如店名、電話；不需要就留空）</label>
     <input id="aiBrand" placeholder="例如：○○工作室｜04-1234-5678｜LINE ID：abc" value="${esc(S.brand || '')}">
     <div class="row" style="margin-top:16px;justify-content:flex-end;align-items:baseline;gap:10px">${versions.length ? '<span class="hint-s grow" style="margin:0">再寫會換不同的開頭和寫法，剛才寫的也會留在下面</span>' : ''}<button class="primary" id="aiGo" ${busy ? 'disabled' : ''}>${versions.length ? '🔄 換 3 個不一樣的' : a.tone === 'all' ? '✨ 寫 3 種風格' : '✨ 寫 3 個版本'}</button></div>
-    ${busy ? `<div class="ai-wait">AI 寫作中，大約 10～20 秒⋯</div>` : ''}
+    ${busy ? `<div class="ai-wait">${busy === 'voice' ? 'AI 聽你說的內容中⋯' : busy === 'video' ? 'AI 看完整支影片再寫，大約 20～60 秒⋯' : 'AI 寫作中，大約 10～20 秒⋯'}</div>` : ''}
     ${versions.length && !busy ? `<div class="ai-vers">${versions.map((v, i) => `${i && i === aiCtx.newN ? '<p class="hint-s ai-older">↓ 之前寫的</p>' : ''}<div class="ai-ver">${styles && i < (aiCtx.newN ?? 3) && aiCtx.newN === 3 && AI_STYLE_NAMES[i] ? `<span class="ai-style">${AI_STYLE_NAMES[i]}</span>` : ''}${esc(v)}<div class="row"><button class="primary" data-use="${i}">用這個</button></div></div>`).join('')}</div>
       <p class="hint-s">AI 寫的內容請看過再發，價格、日期這些資訊要再確認一次。</p>` : ''}`;
   $('#aiTopic').oninput = e => { a.topic = e.target.value; save(); };
@@ -4456,6 +4463,7 @@ function renderAi() {
   $('#aiBody').querySelectorAll('[data-tone]').forEach(b => b.onclick = () => { a.tone = b.dataset.tone; save(); renderAi(); });
   $('#aiBody').querySelectorAll('[data-place]').forEach(b => b.onclick = () => { a.place = b.dataset.place; save(); renderAi(); });
   $('#aiGo').onclick = aiGenerate;
+  if ($('#aiVoice')) $('#aiVoice').onclick = () => aiCtx.rec ? aiVoiceStop() : aiVoiceStart();
   $('#aiBody').querySelectorAll('[data-use]').forEach(b => b.onclick = () => {
     if (ppCtx && textKey(p, 'ig') !== 'main') p.texts[textKey(p, 'ig')] = versions[+b.dataset.use]; else p.text = versions[+b.dataset.use];
     save();
@@ -4480,13 +4488,16 @@ async function aiGenerate() {
   const ctx = aiCtx, { p } = ctx, a = p.ai, ph = aiCover(p);
   const useImg = ph && a.photo;
   if (!a.topic.trim() && !useImg) return toast('先打幾個重點，或放一張照片');
-  ctx.busy = true; renderAi();
+  const watchVideo = useImg && isVideo(ph) && museReady();
+  ctx.busy = watchVideo ? 'video' : true; renderAi();
   try {
     const image = useImg ? await aiImage(ph).catch(() => '') : '';
+    const videoFile = watchVideo ? await aiVideoFile(ph).catch(() => '') : '';   // 傳不上去就照舊看畫面
     const r = await fetch(API + '/ai/caption', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic: a.topic, tone: a.tone, styles: a.tone === 'all', place: a.place, brand: S.brand || '', draft: p.text, image, avoid: ctx.versions.slice(0, 9) }) });
+      body: JSON.stringify({ topic: a.topic, tone: a.tone, styles: a.tone === 'all', place: a.place, brand: S.brand || '', draft: p.text, image, videoFile, avoid: ctx.versions.slice(0, 9) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || '連不上 AI，請檢查網路');
+    if (watchVideo && (!videoFile || j.watched === false)) toast('這支影片 AI 沒辦法整支看（太大或格式不支援），這次只看了影片畫面');
     // 新的放上面，舊的留在下面（不浪費），跟舊的一樣的去掉；最多留 9 個
     const key = v => v.replace(/\s+/g, ''), had = new Set(ctx.versions.map(key));
     const fresh = (j.versions || []).filter(v => { const k = key(v); if (had.has(k)) return false; had.add(k); return true; });
@@ -4499,6 +4510,73 @@ async function aiGenerate() {
   }
   ctx.busy = false;
   if (aiCtx === ctx) renderAi();
+}
+
+// 進階 AI 看整支影片：先把影片傳到伺服器（再轉給 AI，1 小時後刪掉）；同一支 50 分鐘內不重傳
+const aiVidUp = {};
+async function aiVideoFile(m) {
+  const c = aiVidUp[m.id];
+  if (c && Date.now() - c.at < 50 * 60e3) return c.file;
+  const blob = await mediaBlob(m);
+  if (!blob || blob.size > 60 * 1024 * 1024 || !/^video\/(mp4|quicktime)$/.test(blob.type)) return '';
+  const r = await fetch(API + '/ai/video', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.file) throw new Error(j.error || '影片傳不上去');
+  aiVidUp[m.id] = { file: j.file, at: Date.now() };
+  return j.file;
+}
+// 🎤 用講的：錄音 → 轉成 16kHz 單聲道 WAV → 進階 AI 轉文字 → 放進重點、直接寫文案
+async function aiVoiceStart() {
+  const ctx = aiCtx; if (!ctx || ctx.rec || ctx.busy) return;
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast('這個瀏覽器不能錄音，請改用 Chrome、Edge 或手機的 Safari');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return toast('沒辦法用麥克風：請在瀏覽器網址列旁邊允許使用麥克風'); }
+  const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), chunks = [], t0 = Date.now();
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  ctx.rec = { rec, t0, timer: setInterval(() => {
+    const b = $('#aiVoice'), sec = Math.floor((Date.now() - t0) / 1000);
+    if (!$('#aiModal').classList.contains('open') || aiCtx !== ctx) { ctx.rec.cancel = true; return aiVoiceStop(ctx); }   // 關掉視窗：不錄了
+    if (b) b.textContent = `⏹ 講完了（${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}）`;
+    if (sec >= 180) aiVoiceStop(ctx);
+  }, 500) };
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    const cancel = ctx.rec?.cancel; clearInterval(ctx.rec?.timer); ctx.rec = null;
+    if (cancel) return;
+    if (Date.now() - t0 < 1200) { toast('錄太短了，按「用講的」再說一次'); return aiCtx === ctx && renderAi(); }
+    ctx.busy = 'voice'; if (aiCtx === ctx) renderAi();
+    try {
+      const wav = await toWav16k(new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' }));
+      const kw = [...String(S.brand || '').split(/[|｜,，、\s]+/), ...insGoodTags().map(t => t.slice(1))].filter(x => x && x.length <= 20 && !/^[\d\-+()]+$/.test(x)).slice(0, 20).join(',');
+      const r = await fetch(API + '/ai/voice' + (kw ? '?kw=' + encodeURIComponent(kw) : ''), { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || '連不上 AI，請檢查網路');
+      const a = ctx.p.ai;
+      a.topic = (a.topic.trim() ? a.topic.trim() + '\n' : '') + j.text; save();
+      logRemote('trace', `講話寫文案 ${Math.round((Date.now() - t0) / 1000)} 秒`);
+      ctx.busy = false;
+      if (aiCtx === ctx) { renderAi(); aiGenerate(); }
+    } catch (e) {
+      toast(e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message);
+      ctx.busy = false; if (aiCtx === ctx) renderAi();
+    }
+  };
+  rec.start(1000); renderAi();
+}
+function aiVoiceStop(ctx = aiCtx) { if (ctx?.rec && ctx.rec.rec.state !== 'inactive') ctx.rec.rec.stop(); }
+async function toWav16k(blob) {
+  const src = await new OfflineAudioContext(1, 16000, 16000).decodeAudioData(await blob.arrayBuffer()).catch(() => null);
+  if (!src || !src.length) throw new Error('錄音讀不出來，請再錄一次');
+  const R = 16000, off = new OfflineAudioContext(1, Math.ceil(src.duration * R), R), n = off.createBufferSource();
+  n.buffer = src; n.connect(off.destination); n.start();
+  const d = (await off.startRendering()).getChannelData(0), out = new DataView(new ArrayBuffer(44 + d.length * 2));
+  const w = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); out.setUint32(4, 36 + d.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+  out.setUint32(24, R, true); out.setUint32(28, R * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); w(36, 'data'); out.setUint32(40, d.length * 2, true);
+  for (let i = 0; i < d.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 0x7fff, true);
+  return new Blob([out], { type: 'audio/wav' });
 }
 
 // ===== 音樂：內建免費音樂（CC0，可以商用、不用註明出處）或自己的音樂檔 =====
@@ -5784,6 +5862,16 @@ async function tcAdd() {
 
 // ===== AI 製圖：打字生成圖片、AI 背景＋文字卡片、照片改風格（伺服器 /ai/image，一次畫 2 張）=====
 const AIMG_MODES = [['new', '🖼️ 打字生成圖片'], ['bg', '🔤 AI 背景＋文字'], ['edit', '🎨 照片改風格']];
+// 進階 AI 開通時多一個「修照片」：換背景、去背、加宣傳字、自己說怎麼改
+const aimgModes = () => museReady() ? [...AIMG_MODES, ['fix', '📷 修照片']] : AIMG_MODES;
+const FIX_KINDS = [['scene', '🏠 換背景'], ['cut', '✂️ 去背（白底）'], ['promo', '🏷 加宣傳字'], ['free', '✏️ 自己說怎麼改']];
+const FIX_TEXT = {
+  scene: ['想換成什麼背景？（選填）', '例如：北歐風客廳、早晨陽光（不填就換成明亮的居家空間）'],
+  cut: ['要留下什麼？（選填）', '例如：沙發（不填 AI 自己判斷照片的主角）'],
+  promo: ['要放上去的字', '例如：年終特價 85 折｜12/31 止'],
+  free: ['想怎麼改？', '例如：把地上的雜物拿掉、桌上加一盆綠色植物'],
+};
+const fixKind = () => FIX_TEXT[S.aimg?.fix] ? S.aimg.fix : 'scene';
 const AIMG_REF = ['ref', '🎯 跟之前的貼文一樣'];
 const AIMG_DESC = { new: '打一段描述，AI 畫出一張圖', bg: 'AI 畫背景，再把你的文字放上去', edit: '把你的照片換成插畫、水彩等風格' };
 const AIMG_STYLES = { new: [['photo', '寫實照片'], ['warm', '溫馨插畫'], ['water', '水彩'], ['render', '3D 渲染'], ['minimal', '極簡']],
@@ -5794,6 +5882,7 @@ const AIMG_HINT = {
   new: 'AI 照要發的文字或你的描述畫 2 張讓你挑。適合情境圖、節日圖；AI 畫的家具不是你們真正的產品，產品請用實拍照片。',
   bg: 'AI 先畫一張背景，再接到「文字卡片」把標題、優惠寫上去（AI 畫的中文字常常是錯的，所以字另外加）。',
   edit: '選一張這則貼文的照片，AI 保留構圖、換成你選的風格。細節（木紋、布料、形狀）可能會變，不建議用在產品照。',
+  fix: '選一張這則貼文的照片：換背景、去背或加宣傳字（用進階 AI）。商品會盡量保持原樣，加入前請放大看清楚細節和字有沒有錯。',
 };
 let aimg = null;   // { p, mode, prompt, style, ratio, photo, busy, images, pick }
 const aimgPhotos = p => postMedia(p).filter(m => !isVideo(m) && !/gif/.test(m.type));
@@ -5863,17 +5952,17 @@ function refBoxHtml(c) {
 }
 // 關掉視窗不清掉：每則貼文記住上次的描述、圖上的字、畫好的圖（記憶體＋瀏覽器儲存，重新整理也還在）
 const aimgKeep = {};   // 貼文 id → 上次的 aimg
-const aimgNew = (p, mode) => ({ p, mode: mode || S.aimg.mode, prompt: '', busy: false, images: [], pick: 0, photo: aimgPhotos(p)[0]?.id || null, src: p.text.trim() ? 'post' : 'own' });
+const aimgNew = (p, mode) => ({ p, mode: (m => m === 'fix' && !museReady() ? 'new' : m)(mode || S.aimg.mode), prompt: '', busy: false, images: [], pick: 0, photo: aimgPhotos(p)[0]?.id || null, src: p.text.trim() ? 'post' : 'own' });
 const aimgHas = c => !!(c && (c.prompt.trim() || c.images.length || c.sText));
 function aimgPersist(c) {
   if (!dbOk || c.gone) return;
-  const keep = aimgHas(c) ? { mode: c.mode, src: c.src, prompt: c.prompt, images: c.images, slides: c.slides, sText: c.sText || '', multi: c.multi || null, card: c.card || null, zh: c.zh || '', ratio: c.ratio, pick: c.pick, off: [...(c.off || [])] } : '';
+  const keep = aimgHas(c) ? { mode: c.mode, src: c.src, prompt: c.prompt, images: c.images, slides: c.slides, sText: c.sText || '', multi: c.multi || null, card: c.card || null, zh: c.zh || '', ratio: c.ratio, pick: c.pick, off: [...(c.off || [])], cut: !!c.cut } : '';
   DB.put('kv', 'aimg:' + c.p.id, keep).catch(() => {});
 }
 async function aimgRestore(p) {
   const d = dbOk ? await DB.get('kv', 'aimg:' + p.id).catch(() => null) : null;
   if (!d || !d.mode) return null;
-  const c = { ...aimgNew(p, d.mode), src: d.src || 'own', prompt: d.prompt || '', images: d.images || [], slides: d.slides || null, sText: d.sText || '', multi: d.multi || null, card: d.card || null, zh: d.zh || '', ratio: d.ratio, pick: d.pick || 0, off: new Set(d.off || []) };
+  const c = { ...aimgNew(p, d.mode), src: d.src || 'own', prompt: d.prompt || '', images: d.images || [], slides: d.slides || null, sText: d.sText || '', multi: d.multi || null, card: d.card || null, zh: d.zh || '', ratio: d.ratio, pick: d.pick || 0, off: new Set(d.off || []), cut: !!d.cut };
   if (c.slides) await aimgRecompose(c, true);
   else if (c.card && c.images.length) c.comp = await Promise.all(c.images.map(u => aimgCompose(u, c.card, c.ratio)));
   return c;
@@ -5890,8 +5979,8 @@ async function openAimg(p, mode = 'new') {
   $('#aimgModal').classList.add('open'); renderAimg();
   setTimeout(() => $('#aimgText')?.focus(), 50);
 }
-const aimgUsePost = c => c.mode !== 'edit' && c.src === 'post' && !!c.p.text.trim();
-const aimgCan = c => !c.busy && (c.mode === 'edit' ? !!c.photo : aimgUsePost(c) || !!c.prompt.trim());
+const aimgUsePost = c => c.mode !== 'edit' && c.mode !== 'fix' && c.src === 'post' && !!c.p.text.trim();
+const aimgCan = c => !c.busy && (c.mode === 'fix' ? !!c.photo && (['scene', 'cut'].includes(fixKind()) || !!c.prompt.trim()) : c.mode === 'edit' ? !!c.photo : aimgUsePost(c) || !!c.prompt.trim());
 function closeAimg() {
   const c = aimg;
   if (c) {
@@ -5910,28 +5999,29 @@ function aimgReset() {
 }
 function renderAimg() {
   const c = aimg; if (!c) return;
-  const st = S.aimg, edit = c.mode === 'edit', hasRef = refAvail(c.p), styles = [...(hasRef ? [AIMG_REF] : []), ...AIMG_STYLES[edit ? 'edit' : 'new']], style = aimgStyle(c), phs = aimgPhotos(c.p);
+  const st = S.aimg, fix = c.mode === 'fix', edit = c.mode === 'edit' || fix, hasRef = refAvail(c.p), styles = [...(hasRef ? [AIMG_REF] : []), ...AIMG_STYLES[edit ? 'edit' : 'new']], style = aimgStyle(c), phs = aimgPhotos(c.p);
   const chips = (list, cur, key) => list.map(([v, l]) => `<button class="chip ${cur === v ? 'on' : ''}" data-${key}="${v}">${l}</button>`).join('');
   const post = c.p.text.trim(), usePost = !edit && c.src === 'post' && !!post;
   const can = aimgCan(c);
   $('#aimgBody').innerHTML = `
-    <div class="chips">${chips(AIMG_MODES, c.mode, 'aimgmode')}</div>
+    <div class="chips">${chips(aimgModes(), c.mode, 'aimgmode')}</div>
     <p class="hint-s" style="margin:10px 0 0">${AIMG_HINT[c.mode]}</p>
     ${edit ? (phs.length ? `<div class="pick-label">要改哪一張</div><div class="ss-thumbs">${phs.map(m => `<button data-aimgph="${m.id}" class="${m.id === c.photo ? '' : 'off'}"><img alt=""></button>`).join('')}</div>`
       : '<p class="warn-line" style="margin:10px 0 0">這則貼文還沒有照片，先在上面加入照片。</p>') : ''}
+    ${fix ? `<div class="pick-label">要做什麼</div><div class="chips">${chips(FIX_KINDS, fixKind(), 'fixkind')}</div>` : ''}
     ${edit ? '' : `<div class="pick-label">畫什麼</div><div class="chips"><button class="chip ${usePost ? 'on' : ''}" data-aimgsrc="post" ${post ? '' : 'disabled'}>📝 參考要發的文字</button><button class="chip ${usePost ? '' : 'on'}" data-aimgsrc="own">✏️ 自己輸入</button></div>
       ${usePost ? `<div class="aimg-post">${esc(post.length > 120 ? post.slice(0, 120) + '⋯' : post)}</div>
         ${c.mode === 'new' ? `<label class="aimg-wt"><input type="checkbox" id="aimgWt" ${st.withText !== false ? 'checked' : ''}> ✍️ 把貼文重點（標題、優惠、日期⋯）排在圖上</label>` : ''}
         ${aimgWantText(c) ? `<div class="pick-label">張數</div><div class="chips"><button class="chip ${st.slides !== false ? 'on' : ''}" data-aimgslides="1">📚 多張輪播（照內容分 3～6 張）</button><button class="chip ${st.slides === false ? 'on' : ''}" data-aimgslides="0">1 張</button></div>` : ''}` : post ? '' : '<p class="hint-s" style="margin:6px 0 0">「要發的文字」還沒寫，先自己描述畫面。</p>'}
       ${!usePost && c.mode === 'new' ? `<div class="pick-label">張數</div><div class="chips"><button class="chip ${st.ownAuto !== false ? 'on' : ''}" data-aimgauto="1">🤖 AI 判斷張數（1～6 張）</button><button class="chip ${st.ownAuto === false ? 'on' : ''}" data-aimgauto="0">1 張（畫 2 張讓我挑）</button></div>
         ${st.ownAuto !== false ? '<p class="hint-s" style="margin:6px 0 0">寫了張數就照寫的畫（例如「4 張不同季節的客廳」）；列了好幾種東西或場景就各畫一張；只講一個畫面就畫 2 張讓你挑。</p>' : ''}` : ''}`}
-    <label class="field" for="aimgText" style="margin-top:12px">${edit ? '想怎麼改？（選填）' : usePost ? '想補充什麼？（選填）' : '想要什麼畫面？'}</label>
-    <textarea id="aimgText" style="min-height:64px" placeholder="${edit ? '例如：改成黃昏的光線、加一點秋天的感覺' : usePost ? '例如：畫面要有沙發、明亮一點' : c.mode === 'bg' ? '例如：聖誕節的溫暖客廳／秋天落葉／簡單的木紋桌面' : '例如：北歐風客廳、早晨陽光、木地板、淺灰色沙發'}">${esc(c.prompt)}</textarea>
-    <div class="pick-label">風格</div><div class="chips">${chips(styles, style, 'aimgstyle')}</div>
-    ${style === 'ref' ? refBoxHtml(c) : !hasRef && !edit ? '<p class="hint-s" style="margin:6px 0 0">發過幾則有照片的貼文（或連結 IG 全自動帳號）後，這裡會多一個「🎯 跟之前的貼文一樣」，讓 AI 畫的圖跟你的貼文風格一致。</p>' : ''}
+    <label class="field" for="aimgText" style="margin-top:12px">${fix ? FIX_TEXT[fixKind()][0] : edit ? '想怎麼改？（選填）' : usePost ? '想補充什麼？（選填）' : '想要什麼畫面？'}</label>
+    <textarea id="aimgText" style="min-height:64px" placeholder="${fix ? FIX_TEXT[fixKind()][1] : edit ? '例如：改成黃昏的光線、加一點秋天的感覺' : usePost ? '例如：畫面要有沙發、明亮一點' : c.mode === 'bg' ? '例如：聖誕節的溫暖客廳／秋天落葉／簡單的木紋桌面' : '例如：北歐風客廳、早晨陽光、木地板、淺灰色沙發'}">${esc(c.prompt)}</textarea>
+    ${fix ? '' : `<div class="pick-label">風格</div><div class="chips">${chips(styles, style, 'aimgstyle')}</div>`}
+    ${fix ? '' : style === 'ref' ? refBoxHtml(c) : !hasRef && !edit ? '<p class="hint-s" style="margin:6px 0 0">發過幾則有照片的貼文（或連結 IG 全自動帳號）後，這裡會多一個「🎯 跟之前的貼文一樣」，讓 AI 畫的圖跟你的貼文風格一致。</p>' : ''}
     ${edit ? '' : `<div class="pick-label">尺寸</div><div class="chips">${chips(AIMG_RATIOS, st.ratio, 'aimgratio')}</div>`}
-    <div class="row" style="margin-top:14px;justify-content:flex-end">${aimgHas(c) && !c.busy ? '<button class="link" id="aimgReset" style="margin-right:auto">🗑 清掉重來</button>' : ''}<button class="primary" id="aimgGo" ${can ? '' : 'disabled'}>${aimgMulti(c) ? (c.slides ? '🔄 整組重畫' : '✨ 做輪播圖') : aimgOwnAuto(c) ? (c.images.length ? '🔄 重畫' : '✨ 畫圖（AI 決定張數）') : c.images.length ? '🔄 再畫 2 張' : '✨ 畫 2 張'}</button></div>
-    ${c.busy ? `<div class="ai-wait">${c.busy === 'load' ? '讀取上次的內容⋯' : c.busy === 'ref' ? 'AI 先看你之前發過的圖片、整理風格⋯' : aimgMulti(c) ? 'AI 整理內容、每張各畫一張圖，大約 30～60 秒⋯' : aimgOwnAuto(c) ? 'AI 判斷要畫幾張、每張各畫一張，大約 20～60 秒⋯（可以先關掉視窗，畫好再打開就看得到）' : 'AI 畫圖中，大約 15～30 秒⋯'}</div>` : ''}
+    <div class="row" style="margin-top:14px;justify-content:flex-end">${aimgHas(c) && !c.busy ? '<button class="link" id="aimgReset" style="margin-right:auto">🗑 清掉重來</button>' : ''}<button class="primary" id="aimgGo" ${can ? '' : 'disabled'}>${fix ? (fixKind() === 'cut' ? '✂️ 去背' : c.images.length && !c.cut ? '🔄 再改 2 張' : '✨ 改 2 張') : aimgMulti(c) ? (c.slides ? '🔄 整組重畫' : '✨ 做輪播圖') : aimgOwnAuto(c) ? (c.images.length ? '🔄 重畫' : '✨ 畫圖（AI 決定張數）') : c.images.length ? '🔄 再畫 2 張' : '✨ 畫 2 張'}</button></div>
+    ${c.busy ? `<div class="ai-wait">${fix && c.busy === true ? (fixKind() === 'cut' ? 'AI 找出主角、去背中，大約 10～20 秒⋯' : 'AI 修照片中，大約 20～40 秒⋯') : c.busy === 'load' ? '讀取上次的內容⋯' : c.busy === 'ref' ? 'AI 先看你之前發過的圖片、整理風格⋯' : aimgMulti(c) ? 'AI 整理內容、每張各畫一張圖，大約 30～60 秒⋯' : aimgOwnAuto(c) ? 'AI 判斷要畫幾張、每張各畫一張，大約 20～60 秒⋯（可以先關掉視窗，畫好再打開就看得到）' : 'AI 畫圖中，大約 15～30 秒⋯'}</div>` : ''}
     ${c.multi && !c.busy ? `<p class="hint-s" style="margin:12px 0 0">AI 畫了 ${c.images.length} 張。點圖可以取消不要的那張（打 ✓ 的才會加入、存檔）。</p><div class="aimg-res">${aimgSlidesHtml(c)}</div>
       ${c.multi.some(x => x.zh) ? `<div class="aimg-zh">🖌️ <b>這次畫的：</b>${c.multi.map((x, i) => `${i + 1}. ${esc(x.zh)}`).join('　')}</div>` : ''}
       <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button id="aimgSave">💾 存到電腦</button><button id="aimgVideo">🎬 做成影片</button><button class="primary" id="aimgUse">${aimgUseLabel(c)}</button></div>` : ''}
@@ -5940,7 +6030,7 @@ function renderAimg() {
       <textarea id="aimgSText" style="min-height:150px">${esc(c.sText)}</textarea>
       <p class="hint-s" style="margin:6px 0 0">貼文沒寫到的內容（例如「3 個方法」是哪 3 個）是 AI 補寫的，加入前請確認正確。</p>
       <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button id="aimgSave">💾 存到電腦</button><button id="aimgVideo">🎬 做成影片（Reels）</button><button class="primary" id="aimgUse">${aimgUseLabel(c)}</button></div>`
-    : c.images.length && !c.busy && !c.multi ? `<div class="aimg-res">${c.images.map((u, i) => `<button class="${i === c.pick ? 'on' : ''}" data-aimgpick="${i}"><img src="${c.comp?.[i] || u}" alt="AI 畫的第 ${i + 1} 張"></button>`).join('')}</div>
+    : c.images.length && !c.busy && !c.multi ? `${c.cut ? '<p class="hint-s" style="margin:12px 0 0">左邊是白底、右邊是透明背景（存到電腦做設計用；直接發到 IG 透明的地方會變成白色或黑色）。</p>' : ''}<div class="aimg-res">${c.images.map((u, i) => `<button class="${i === c.pick ? 'on' : ''}" data-aimgpick="${i}"><img src="${c.comp?.[i] || u}" alt="AI 畫的第 ${i + 1} 張"></button>`).join('')}</div>
       ${c.zh ? `<div class="aimg-zh">🖌️ <b>這次畫的：</b>${esc(c.zh)}<small>跟你想的不一樣？在上面「${c.mode === 'edit' ? '想怎麼改' : aimgUsePost(c) ? '想補充什麼' : '想要什麼畫面'}」寫清楚（例如顏色、擺設、不要有人），再畫一次。</small></div>` : ''}
       <div class="row" style="margin-top:12px;justify-content:flex-end;gap:8px;flex-wrap:wrap">
         <button id="aimgSave">💾 存到電腦</button>
@@ -5948,6 +6038,7 @@ function renderAimg() {
         ${c.mode === 'bg' && !c.comp ? '<button class="primary" id="aimgUse">用這張做文字卡片 →</button>' : `<button class="primary" id="aimgUse">加進這則貼文${c.ratio === '9:16' ? '（限動用）' : ''}</button>`}</div>` : ''}`;
   const box = $('#aimgBody');
   box.querySelectorAll('[data-aimgmode]').forEach(b => b.onclick = () => { c.mode = st.mode = b.dataset.aimgmode; c.images = []; c.slides = null; c.multi = null; save(); renderAimg(); });
+  box.querySelectorAll('[data-fixkind]').forEach(b => b.onclick = () => { st.fix = b.dataset.fixkind; save(); renderAimg(); $('#aimgText')?.focus(); });
   box.querySelectorAll('[data-aimgauto]').forEach(b => b.onclick = () => { st.ownAuto = b.dataset.aimgauto === '1'; save(); renderAimg(); });
   if ($('#aimgReset')) $('#aimgReset').onclick = () => { if (confirm('清掉這次的描述和畫好的圖，重新開始？')) aimgReset(); };
   box.querySelectorAll('[data-aimgstyle]').forEach(b => b.onclick = () => { st[edit ? 'editStyle' : 'style'] = b.dataset.aimgstyle; save(); renderAimg(); });
@@ -5975,6 +6066,7 @@ function renderAimg() {
   if ($('#aimgSText')) $('#aimgSText').oninput = e => { c.sText = e.target.value; clearTimeout(c.sTimer); c.sTimer = setTimeout(() => { aimgRecompose(c); aimgPersist(c); }, 400); };
 }
 async function aimgGenerate() {
+  if (aimg?.mode === 'fix') return aimgFix();
   const c = aimg, st = S.aimg, edit = c.mode === 'edit', style = aimgStyle(c);
   c.busy = style === 'ref' && !refFresh() ? 'ref' : true; renderAimg();
   try {
@@ -6017,6 +6109,67 @@ async function aimgGenerate() {
   } catch (e) { toast(e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message); c.busy = false; if (aimg === c) renderAimg(); return; }
   if (c.gone) return;
   c.busy = false; aimgDone(c);
+}
+// 修照片（進階 AI）：去背在網頁合成；其他的 AI 直接改 2 張
+async function aimgFix() {
+  const c = aimg, kind = fixKind();
+  c.busy = true; renderAimg();
+  try {
+    const blob = await mediaBlob(c.p.media.find(m => m.id === c.photo));
+    if (!blob) throw new Error('找不到這張照片，請重新加入');
+    const bmp = await createImageBitmap(blob), r0 = bmp.width / bmp.height; bmp.close();
+    const ratio = Object.entries(AIMG_ALL).sort((a, b) => Math.abs(Math.log(a[1] / r0)) - Math.abs(Math.log(b[1] / r0)))[0][0];
+    const post = async (path, body) => {
+      const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || '連不上 AI，請檢查網路');
+      return j;
+    };
+    let images;
+    if (kind === 'cut') {
+      const image = await shrinkImage(blob, 1024, 0.9);
+      images = await cutCompose(image, (await post('/ai/cutout', { image, what: c.prompt.trim() })).objects);
+    } else {
+      const image = await shrinkImage(blob, 1536, 0.9), im = await createImageBitmap(await (await fetch(image)).blob()), w = im.width, h = im.height; im.close();
+      images = (await post('/ai/fix', { image, kind, prompt: c.prompt.trim(), w, h })).images;
+    }
+    if (c.gone) return;
+    c.comp?.forEach(u => URL.revokeObjectURL(u));
+    Object.assign(c, { images, pick: 0, ratio, comp: null, slides: null, multi: null, card: null, off: new Set(), zh: '', cut: kind === 'cut' });
+    logRemote('trace', `修照片 ${kind} ${images.length} 張`);
+  } catch (e) { toast(e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message); c.busy = false; if (aimg === c) renderAimg(); return; }
+  if (c.gone) return;
+  c.busy = false; aimgDone(c);
+}
+// 去背合成：SAM 給每個物件的方框和遮罩（遮罩放在方框的位置），全部合起來當透明度，邊緣稍微柔化；回傳 [白底 JPEG, 透明 PNG]
+async function cutCompose(image, objects) {
+  const { decodeMaskToRaster } = await import('./vendor/sam/mask-codec.js');
+  const bmp = await createImageBitmap(await (await fetch(image)).blob()), W = bmp.width, H = bmp.height;
+  const m = document.createElement('canvas'); m.width = W; m.height = H;
+  const mg = m.getContext('2d'), md = mg.createImageData(W, H);
+  let hit = 0;
+  for (const o of objects || []) {
+    let ras; try { ras = decodeMaskToRaster(o.mask); } catch { continue; }
+    const mw = o.mask.width, mh = o.mask.height, sx = W / (o.w || W), sy = H / (o.h || H), bw = (o.box.r - o.box.l) || mw, bh = (o.box.b - o.box.t) || mh;
+    const X0 = Math.max(0, Math.floor(o.box.l * sx)), X1 = Math.min(W, Math.ceil(o.box.r * sx)), Y0 = Math.max(0, Math.floor(o.box.t * sy)), Y1 = Math.min(H, Math.ceil(o.box.b * sy));
+    for (let Y = Y0; Y < Y1; Y++) {
+      const my = Math.min(mh - 1, Math.floor((Y / sy - o.box.t) * mh / bh));
+      if (my < 0) continue;
+      for (let X = X0; X < X1; X++) {
+        const mx = Math.min(mw - 1, Math.floor((X / sx - o.box.l) * mw / bw));
+        if (mx >= 0 && ras[my * mw + mx]) { md.data[(Y * W + X) * 4 + 3] = 255; hit++; }
+      }
+    }
+  }
+  if (hit < 50) { bmp.close(); throw new Error('照片裡找不到要留下的東西，在「要留下什麼」寫清楚再試一次'); }
+  mg.putImageData(md, 0, 0);
+  const t = document.createElement('canvas'); t.width = W; t.height = H;
+  const tg = t.getContext('2d');
+  tg.drawImage(bmp, 0, 0); bmp.close();
+  tg.globalCompositeOperation = 'destination-in'; tg.filter = 'blur(0.8px)'; tg.drawImage(m, 0, 0); tg.filter = 'none'; tg.globalCompositeOperation = 'source-over';
+  const w = document.createElement('canvas'); w.width = W; w.height = H;
+  const wg = w.getContext('2d'); wg.fillStyle = '#fff'; wg.fillRect(0, 0, W, H); wg.drawImage(t, 0, 0);
+  return [w.toDataURL('image/jpeg', 0.92), t.toDataURL('image/png')];
 }
 // 畫好了：視窗開著就顯示；已經關掉就提醒（內容留著，再打開就看得到）
 function aimgDone(c) {
@@ -6782,6 +6935,7 @@ function renderIdeas() {
     ${d.media.length ? `<div class="idea-files">${d.media.map(m => ltHtml({ media: [m] })).join('')}</div>` : ''}
     <div class="row" style="margin-top:8px;justify-content:space-between"><button id="ideaAddFile">📎 加圖片、影片</button><button class="primary" id="ideaSave">存進暫存區</button></div>
     <div class="row" style="margin-top:10px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="ideaAi">✨ AI 依爆款出題</button><span class="hint-s grow">看你互動最好的貼文，想 10 個同類型的題目（用 1 次 AI）</span></div>
+    ${museReady() ? '<div class="row" style="margin-top:8px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="ideaNews">📰 結合近期話題</button><span class="hint-s grow">AI 上網找台灣最近的新聞、天氣、節日，想 8 個跟你有關的題目（用 1 次 AI）</span></div>' : ''}
     ${list.length ? list.map(x => `<div class="idea-card">${ltHtml(x)}<div class="idea-body">
       <textarea data-ideatext="${x.id}" placeholder="（只有圖片，可以補幾個字）">${esc(x.text)}</textarea>
       <div class="row"><span class="hint-s">${new Date(x.at).getMonth() + 1}/${new Date(x.at).getDate()}${x.media.length ? `・${x.media.length} 個檔案` : ''}</span>
@@ -6792,6 +6946,7 @@ function renderIdeas() {
   t.onpaste = async e => { const fs = [...(e.clipboardData?.files || [])]; if (!fs.length) return; e.preventDefault(); d.media.push(...await ideaKeep(fs)); renderIdeas(); };
   $('#ideaAddFile').onclick = () => $('#ideaFile').click();
   $('#ideaAi').onclick = e => ideasAi(e.currentTarget);
+  if ($('#ideaNews')) $('#ideaNews').onclick = e => ideasNews(e.currentTarget);
   $('#ideaSave').onclick = () => {
     if (!d.text.trim() && !d.media.length) return toast('先打幾個字或加一張圖');
     (S.ideas ||= []).push({ id: uid(), text: d.text.trim(), media: d.media, at: Date.now() });
@@ -7162,6 +7317,31 @@ async function ideasAi(btn) {
     save(); renderList(); if (!active()) renderHome();
     toast(`AI 想了 ${j.ideas.length} 個題目，放在靈感暫存區`);
   } catch (e) { alert('AI 沒想出題目：' + e.message); }
+  if ($('#ideaModal').classList.contains('open')) renderIdeas();
+}
+
+// ===== 結合近期話題（進階 AI 上網搜尋）：要知道你是做什麼的；有連帳號就順便參考爆款的寫法 =====
+async function ideasNews(btn) {
+  let about = (S.about || '').trim();
+  if (!about && !(S.brand || '').trim()) {
+    about = (prompt('你是做什麼的？AI 會找跟你有關的近期話題\n例如：台中的實木家具行、親子手作教室') || '').trim().slice(0, 200);
+    if (!about) return;
+    S.about = about; save();
+  }
+  btn.disabled = true; btn.textContent = 'AI 上網找話題中⋯（約 30 秒）';
+  try {
+    const all = [];
+    if (session) for (const acc of autoAccounts) { try { const d = await insFetch(acc.id, 24 * 3600e3); (d?.posts || []).forEach(x => all.push({ ...x, plat: acc.platform })); } catch {} }
+    const top = all.filter(x => (x.text || '').trim() && insScore(x) > 0).sort((a, b) => insScore(b) - insScore(a)).slice(0, 4).map(x => x.text.replace(/\s+/g, ' ').slice(0, 120));
+    const r = await fetch(API + '/ai/ideas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fresh: true, about, top, have: (S.ideas || []).map(x => (x.text || '').split('\n')[0]).filter(Boolean), brand: S.brand || '' }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
+    const at = Date.now();
+    (S.ideas ||= []).push(...j.ideas.map((x, i) => ({ id: uid(), text: [x.t, x.hook, x.why && `📰 近期話題：${x.why}`].filter(Boolean).join('\n'), media: [], at: at - i, ai: true })));
+    save(); renderList(); if (!active()) renderHome();
+    logRemote('trace', `近期話題出題 ${j.ideas.length} 個、參考 ${j.sources?.length || 0} 篇`);
+    toast(`AI 想了 ${j.ideas.length} 個題目${j.sources?.length ? `（參考了 ${j.sources.length} 篇網路文章）` : ''}，放在靈感暫存區`);
+  } catch (e) { alert('AI 沒想出題目：' + (e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message)); }
   if ($('#ideaModal').classList.contains('open')) renderIdeas();
 }
 
