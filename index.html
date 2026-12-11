@@ -105,6 +105,18 @@ button.group-title .gt-name { flex: 1; }
 .per-text textarea { min-height: 90px; margin-top: 8px; }
 .per-text .chip.has::after { content: '●'; color: var(--accent); margin-left: 5px; font-size: 9px; }
 .ai-ver .ai-style { display: block; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+.lk-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+.lk-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.lk-top b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-n { font-size: 20px; font-weight: 700; flex: none; } .lk-n small { font-size: 12px; font-weight: 400; color: var(--sub); }
+.lk-by { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 13px; }
+.lk-by span { background: var(--hint); border-radius: 999px; padding: 2px 9px; }
+.rv-box { border: 1px solid var(--soft-line); background: var(--soft); border-radius: 12px; padding: 12px; margin-top: 10px; font-size: 14px; }
+.rv-box h4 { margin: 10px 0 4px; font-size: 14px; } .rv-box h4:first-child { margin-top: 0; }
+.rv-box ul { margin: 0; padding-left: 20px; }
+.rv-shots { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.rv-shots div { position: relative; } .rv-shots img { height: 110px; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.rv-shots button { position: absolute; top: 2px; right: 2px; padding: 0 6px; font-size: 12px; }
 .idea-card { display: flex; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 10px; }
 .idea-card textarea { min-height: 62px; }
 .idea-card .idea-body { flex: 1; min-width: 0; }
@@ -827,6 +839,7 @@ aside footer button:hover { background: var(--hint); color: var(--ink); }
   <h3>💡 靈感暫存區 <button class="link" data-close>關閉</button></h3>
   <div id="ideaBody"></div>
   <input type="file" id="ideaFile" multiple accept="image/*,video/*" hidden>
+  <input type="file" id="rvFile" multiple accept="image/*" hidden>
 </div></div>
 
 <div class="modal-bg" id="bkModal"><div class="modal" style="width:min(680px,100%)">
@@ -1143,7 +1156,19 @@ function postStatus(p) {
   return { cls: p.time || n ? '' : 'unsched', text: n ? `已發 ${n}/${ts.length}` : (p.time ? '⏰ 已排程' : '未排程') };
 }
 // pl：平台（ig、threads、fb、line、x）。那個平台有專用文字就用它，沒有就用共同的文字
-function fullText(p, pl) { return [srcText(p, textKey(p, pl)).trim(), p.link.trim()].filter(Boolean).join('\n\n'); }
+function fullText(p, pl) { return [srcText(p, textKey(p, pl)).trim(), lkLink(p, pl)].filter(Boolean).join('\n\n'); }
+// 追蹤點擊：有勾、而且短網址已經做好（p.lk.src 跟現在的連結一樣）才換；每個平台各一個代碼，沒指定平台用 web
+const LK_PLATS = ['ig', 'threads', 'fb', 'line', 'x'];
+const lkOn = p => !!(p.track && p.link.trim() && p.lk?.src === p.link.trim() && p.lk.codes);
+function lkLink(p, pl) {
+  const l = p.link.trim();
+  if (!lkOn(p)) return l;
+  const c = p.lk.codes[LK_PLATS.includes(pl) ? pl : 'web'];
+  return c ? API + '/l/' + c : l;
+}
+let lkCache = null;          // { at, links }：點擊統計
+const lkState = {};          // 貼文 id → 'busy' 或錯誤訊息
+const lkTimers = {}, lkPend = {};
 // 每個平台用哪一版文字：p.textUse[平台] = 'main'（共用文字）或某個平台版本；沒選就用自己平台的版本
 function textKey(p, pl) {
   if (!pl) return 'main';
@@ -1448,6 +1473,7 @@ function renderEditor() {
     <div class="per-text" id="perText">${perTextHtml(p)}</div>
     <label class="field" for="link" style="margin-top:12px">連結（會接在文字最後面）</label>
     <input id="link" type="url" placeholder="https://…" value="${esc(p.link)}">
+    <div class="row" style="margin:6px 0 0;gap:4px 10px;flex-wrap:wrap;align-items:center"><label class="aimg-wt" style="margin:0"><input type="checkbox" id="lkOn" ${p.track ? 'checked' : ''}> 🔗 追蹤點擊次數</label><span class="hint-s" id="lkHint" style="margin:0">${lkHintHtml(p)}</span></div>
   </div>`}
   <div class="card">
     <h2>${story ? '限動的照片、影片 <small>可多選，一個檔案就是一則限動（最多 10 則）</small>' : '圖片、影片 <small>可多選；GIF 動圖也可以（全自動最多 20 個）</small>'}</h2>
@@ -1549,7 +1575,12 @@ function renderEditor() {
     $('#aiLook').onclick = () => openAi(p, true);
     bindPerText(p);
     $('#text').oninput = e => { p.text = e.target.value; save(); renderList(); renderBar(); refreshStepper(p); $('#tplLeft').innerHTML = tplLeftHtml(p); bindTplLeft(p); };
-    $('#link').oninput = e => { p.link = e.target.value; save(); renderList(); renderBar(); refreshStepper(p); };
+    $('#link').oninput = e => { p.link = e.target.value; save(); renderList(); renderBar(); refreshStepper(p); lkSoon(p); };
+    $('#link').onchange = () => lkSoon(p, 0);
+    $('#lkOn').onchange = e => { p.track = e.target.checked; save(); lkHintUpdate(p); if (p.track) lkEnsure(p).catch(() => {}); };
+    lkHintBind(p);
+    if (p.track && p.link.trim() && !lkOn(p) && !lkState[p.id]) lkEnsure(p).catch(() => {});
+    else if (lkOn(p) && (!lkCache || Date.now() - lkCache.at > 3 * 60e3)) lkFetch().then(() => lkHintUpdate(p)).catch(() => {});
     }
     if ($('#mfOpen')) $('#mfOpen').onclick = () => hasContent(p) ? openMf(p) : toast('先輸入文字或加入照片');
     const drop = $('#drop'), file = $('#file');
@@ -2128,7 +2159,7 @@ function bookmarkletHref() { return 'javascript:' + encodeURIComponent(`(${fbImp
 // ===== 備份／搬資料 =====
 $('#openBackup').onclick = () => $('#backupModal').classList.add('open');
 $('#exportBtn').onclick = () => {
-  const data = { app: 'multi-share', version: 1, targets: S.targets, posts: S.posts.map(p => ({ ...p, media: [] })), ideas: (S.ideas || []).map(x => ({ ...x, media: [] })) };
+  const data = { app: 'multi-share', version: 1, targets: S.targets, posts: S.posts.map(p => ({ ...p, media: [] })), ideas: (S.ideas || []).map(x => ({ ...x, media: [] })), ...(S.lkKey ? { lkKey: S.lkKey } : {}) };
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   saveFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `社群管家備份-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`);
 };
@@ -2147,9 +2178,11 @@ $('#importFile').onchange = async e => {
     for (const p of data.posts || []) {
       if (S.posts.some(x => x.id === p.id)) continue;
       S.posts.push({ id: p.id || uid(), text: String(p.text || ''), ...(p.texts ? { texts: p.texts } : {}), ...(p.textUse ? { textUse: p.textUse } : {}), link: String(p.link || ''), media: [], time: p.time || null,
-        targets: (p.targets || []).filter(id => S.targets.some(t => t.id === id)), done: p.done || {}, reminded: !!p.reminded }); np++;
+        targets: (p.targets || []).filter(id => S.targets.some(t => t.id === id)), done: p.done || {}, reminded: !!p.reminded, ...(p.track ? { track: true } : {}), ...(p.lk?.codes ? { lk: p.lk } : {}) }); np++;
     }
     for (const x of data.ideas || []) { S.ideas ||= []; if (!S.ideas.some(y => y.id === x.id)) S.ideas.push({ id: x.id || uid(), text: String(x.text || ''), media: [], at: x.at || Date.now() }); }
+    // 追蹤連結的鑰匙：這台還沒做過追蹤連結就換成備份裡的，才看得到之前的點擊統計
+    if (/^[\w-]{20,80}$/.test(data.lkKey || '') && data.lkKey !== S.lkKey && !S.posts.some(p => p.lk?.codes && !(data.posts || []).some(q => q.id === p.id))) { S.lkKey = data.lkKey; lkCache = null; }
     if (!active()) S.activeId = S.posts[S.posts.length - 1]?.id || null;
     save(); renderAll();
     $('#backupModal').classList.remove('open');
@@ -2437,7 +2470,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1211";
+const APP_VERSION = "v1212";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
@@ -2653,6 +2686,7 @@ function videoType(m, blob) {
 // storyBlobs：限動用的檔案（已經畫上文字貼圖），和 p.media 一一對應
 // quiet：一次排多則用，不跳回主畫面、失敗丟給呼叫的人處理
 async function sendAuto(p, opts, storyBlobs, onMsg, quiet = false) {
+  if (p.track && p.link.trim()) await lkEnsure(p).catch(e => toast('追蹤連結沒做好，改用原本的連結：' + e.message));
   const text = fullText(p), late = p.time && new Date(p.time) < Date.now(), when = autoWhen(p);
   const btn = $('#autoSend');
   btn.disabled = true;
@@ -2681,7 +2715,7 @@ async function sendAuto(p, opts, storyBlobs, onMsg, quiet = false) {
     }
     btn.textContent = '送出中⋯'; onMsg?.('送出中⋯');
     const mentions = storyMentions(p), hasMention = mentions.some(x => x.length);
-    const ownText = o => !isStory(o) && textKey(p, o.platform) !== 'main' ? { text: fullText(p, o.platform) } : {};
+    const ownText = o => !isStory(o) && (textKey(p, o.platform) !== 'main' || lkOn(p)) ? { text: fullText(p, o.platform) } : {};
     const targets = opts.map(o => isStory(o) && storyMedia.length ? { account: o.account, kind: o.kind, media: storyMedia, ...(hasMention ? { ig: { tags: mentions } } : {}) }
       : o.platform === 'ig' && o.kind === 'post' ? { account: o.account, kind: o.kind, ...(igCaption(p) !== fullText(p, 'ig') ? { text: igCaption(p) } : ownText(o)), ...(igFirstText(p) ? { first: igFirstText(p) } : {}), ig: { ...igPayload(p), ...peIgExtraCover(p, coverKey) } }
       : { account: o.account, kind: o.kind, ...(o.platform === 'threads' && (thParts(p).length > 1 || thBody(p) !== fullText(p, 'threads')) ? { text: thParts(p)[0], ...(thParts(p).length > 1 ? { thread: thParts(p).slice(1) } : {}) } : ownText(o)), ...(o.platform === 'threads' && p.thTopic ? { topic: p.thTopic } : {}) });
@@ -6637,6 +6671,94 @@ async function calMove(p, date) {
   toast(`改到 ${fmtTime(p.time)}${p.serverPost ? '，自動發的時間也改好了' : p.mode === 'auto' ? '（全自動還要按「排程自動發」才會送出）' : ''}`);
 }
 
+// ===== 追蹤點擊：連結換成短網址（伺服器 /l/代碼 轉址並記點擊），成效報表「🔗 連結點擊」看統計 =====
+// 鑰匙是這個瀏覽器自己產生的（放在備份裡），伺服器用它分辨是誰的連結，不用登入
+function lkKey() {
+  if (!S.lkKey) { const a = crypto.getRandomValues(new Uint8Array(24)); S.lkKey = [...a].map(b => b.toString(16).padStart(2, '0')).join(''); save(); }
+  return S.lkKey;
+}
+async function lkEnsure(p) {
+  const l = p.link.trim();
+  if (!p.track || !l || lkOn(p)) return;
+  if (!/^https?:\/\/\S+$/i.test(l)) { lkState[p.id] = '連結要 https:// 開頭'; lkHintUpdate(p); throw new Error(lkState[p.id]); }
+  // 正在做：等它做完（全自動送出前要等到短網址）；做的是改之前的連結就再做一次
+  if (lkPend[p.id]) return lkPend[p.id].catch(() => {}).then(() => lkOn(p) || !p.track ? undefined : lkEnsure(p));
+  return (lkPend[p.id] = lkMake(p, l).finally(() => { delete lkPend[p.id]; }));
+}
+async function lkMake(p, l) {
+  lkState[p.id] = 'busy'; lkHintUpdate(p);
+  try {
+    const r = await fetch(API + '/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: lkKey(), grp: p.id, url: l, label: postSnip(p).slice(0, 60) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.codes) throw new Error(j.error || `伺服器回應 ${r.status}`);
+    if (p.link.trim() === l) { p.lk = { src: l, codes: j.codes }; save(); }
+    delete lkState[p.id];
+    logRemote('trace', '建立追蹤連結');
+  } catch (e) { lkState[p.id] = e.message === 'Failed to fetch' ? '連不上伺服器' : e.message; throw new Error(lkState[p.id]); }
+  finally { lkHintUpdate(p); if (active() === p) refreshStepper(p); }
+}
+// 打字停下來再做（每改一個字就做一組太浪費）
+function lkSoon(p, ms = 1200) {
+  clearTimeout(lkTimers[p.id]);
+  if (lkState[p.id] !== 'busy') delete lkState[p.id];
+  lkHintUpdate(p);
+  if (p.track && p.link.trim()) lkTimers[p.id] = setTimeout(() => lkEnsure(p).catch(() => {}), ms);
+}
+async function lkFetch() {
+  if (!S.lkKey) { lkCache = { at: Date.now(), links: [] }; return lkCache; }
+  const r = await fetch(API + '/links?key=' + encodeURIComponent(S.lkKey));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
+  lkCache = { at: Date.now(), links: j.links || [] };
+  return lkCache;
+}
+const lkGroup = p => lkOn(p) ? lkCache?.links.find(g => g.grp === p.id && Object.values(p.lk.codes).length && g.url.replace(/\/$/, '') === p.lk.src.replace(/\/$/, '')) || lkCache?.links.find(g => g.grp === p.id) : null;
+function lkHintHtml(p) {
+  if (!p.track) return '連結換成短網址，看得到各平台帶來幾次點擊';
+  if (!p.link.trim()) return '填了連結就會換成短網址';
+  const st = lkState[p.id];
+  if (st === 'busy') return '短網址建立中⋯';
+  if (st) return `<span class="warn-line" style="margin:0">短網址沒做好：${esc(st)}（會用原本的連結）</span> <button class="link" data-lkretry style="color:var(--accent)">再試一次</button>`;
+  if (!lkOn(p)) return '短網址建立中⋯';
+  const g = lkGroup(p);
+  return `${g ? `已點 <b>${nFmt(g.total)}</b> 次` : '✅ 發出去的連結會換成短網址'}・<button class="link" data-lkstat style="color:var(--accent);padding:0">看統計</button>`;
+}
+function lkHintBind(p) {
+  const h = $('#lkHint'); if (!h) return;
+  h.querySelectorAll('[data-lkstat]').forEach(b => b.onclick = () => openIns('lk'));
+  h.querySelectorAll('[data-lkretry]').forEach(b => b.onclick = () => { delete lkState[p.id]; lkEnsure(p).catch(() => {}); });
+}
+function lkHintUpdate(p) {
+  if (active() !== p || !$('#lkHint')) return;
+  $('#lkHint').innerHTML = lkHintHtml(p); lkHintBind(p);
+}
+const LK_NAME = { ig: 'IG', threads: 'Threads', fb: 'Facebook', line: 'LINE', x: 'X', web: '其他' };
+async function lkTabLoad(force) {
+  const c = insCtx;
+  if (!force && lkCache && Date.now() - lkCache.at < 60e3) return;
+  c.busy = true; c.err = ''; renderIns();
+  try { await lkFetch(); } catch (e) { if (insCtx === c) c.err = e.message === 'Failed to fetch' ? '連不上伺服器' : e.message; }
+  if (insCtx !== c) return;
+  c.busy = false; renderIns();
+}
+function lkTabHtml() {
+  const ls = lkCache?.links || [];
+  if (!ls.length) return `<div class="ins-best">🔗 <b>還沒有追蹤連結</b><br>在貼文的「連結」欄位下面勾「🔗 追蹤點擊次數」，發出去的連結會換成短網址，這裡就看得到每則貼文、每個平台帶來幾次點擊。
+    <p class="hint-s" style="margin:6px 0 0">IG 說明文字裡的連結不能點，所以 IG 通常是 0；Threads、Facebook、LINE、X 的連結都能點。連結預覽的機器人不會算進去。</p></div>`;
+  const total = ls.reduce((s, g) => s + g.total, 0), by = {};
+  for (const g of ls) for (const [k, v] of Object.entries(g.by)) by[k] = (by[k] || 0) + v;
+  const chips = o => Object.entries(o).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span>${LK_NAME[k] || k} ${nFmt(v)}</span>`).join('');
+  const host = u => { try { const x = new URL(u); return (x.hostname.replace(/^www\./, '') + x.pathname.replace(/\/$/, '')).slice(0, 50); } catch { return u.slice(0, 50); } };
+  return `<div class="ins-week"><h4>🔗 連結點擊</h4><div class="wk-nums"><span>追蹤中 <b>${ls.length}</b> 個連結</span><span>總共被點 <b>${nFmt(total)}</b> 次</span></div>
+    ${total ? `<div class="lk-by">${chips(by)}</div>` : '<p class="hint-s" style="margin:6px 0 0">還沒有人點。發出去之後回來看。</p>'}</div>
+    ${ls.map(g => { const p = S.posts.find(x => x.id === g.grp); return `<div class="lk-item"><div class="lk-top"><b>${esc(p ? postSnip(p) : g.label || '（貼文已經刪掉了）')}</b><span class="lk-n">${nFmt(g.total)} <small>次</small></span></div>
+      <div class="hint-s" style="margin:2px 0 0">${esc(host(g.url))}・${new Date(g.created).getMonth() + 1}/${new Date(g.created).getDate()} 建立${g.last ? '・最後點擊 ' + agoFmt(g.last) : ''}${p ? ` <button class="link" data-lkpost="${p.id}" style="color:var(--accent);padding:0 4px">打開貼文</button>` : ''}</div>
+      ${g.total ? `<div class="lk-by">${chips(g.by)}</div>` : ''}</div>`; }).join('')}`;
+}
+function lkTabBind() {
+  $('#insBody').querySelectorAll('[data-lkpost]').forEach(b => b.onclick = () => { closeIns(); S.activeId = b.dataset.lkpost; save(); renderAll(); });
+}
+
 // ===== 成效報表、留言：讀 IG／Threads 最近貼文的數字和留言，可以直接回覆 =====
 // 快取：S.insCache[帳號 id] = { at, data }（成效）；留言只放在記憶體
 const ASK_RE = /[?？]|多少|價格|價錢|價位|費用|報價|怎麼買|哪裡買|在哪|地址|營業|預約|尺寸|運費|現貨|還有嗎|可以.{0,6}嗎|請問|私訊|怎麼賣|有沒有|how much|price/i;
@@ -6653,6 +6775,7 @@ function closeIns() { insCtx = null; $('#insModal').classList.remove('open'); }
 $('#insClose').onclick = closeIns;
 $('#openIns').onclick = () => openIns();
 async function insLoad(force) {
+  if (insCtx?.tab === 'lk') return lkTabLoad(force);
   const c = insCtx; if (!c?.acc) return;
   const tab = c.tab, acc = c.acc;
   const cached = tab !== 'cm' ? S.insCache?.[acc] : cmCache[acc];
@@ -6714,7 +6837,8 @@ function renderIns() {
   const accs = autoAccounts, acc = accs.find(a => a.id === c.acc);
   const name = { ig: 'IG', threads: 'Threads' };
   let body;
-  if (!session || !accs.length) body = `<p class="empty" style="margin-top:0">要先連結 Instagram（創作者或商業帳號）或 Threads 帳號，才看得到成效和留言。</p><button class="primary" id="insLink">連結帳號</button>`;
+  if (c.tab === 'lk') body = c.busy ? '<div class="ai-wait">讀取中⋯</div>' : c.err ? `<p class="warn-line">讀不到：${esc(c.err)}</p>` : lkTabHtml();
+  else if (!session || !accs.length) body = `<p class="empty" style="margin-top:0">要先連結 Instagram（創作者或商業帳號）或 Threads 帳號，才看得到成效和留言。</p><button class="primary" id="insLink">連結帳號</button>`;
   else {
     const need = c.need ? `<div class="need-scope">🔓 <b>要先開啟權限</b>，才看得到${c.tab === 'ins' ? '觸及、觀看、收藏這些數字' : c.tab === 'mg' ? '刪除 Threads 貼文' : '留言、直接回覆'}。按下面的按鈕會跳到 ${name[acc.platform]} 重新授權一次（已經排好的貼文不受影響）。
       <div style="margin-top:8px"><button class="primary" data-more="${acc.platform}">開啟成效和留言</button></div>
@@ -6722,8 +6846,8 @@ function renderIns() {
     body = `<div class="chips" style="margin-bottom:10px">${accs.map(a => `<button class="chip ${a.id === c.acc ? 'on' : ''}" data-insacc="${a.id}"><span class="dot" style="background:${a.platform === 'ig' ? '#d6249f' : '#111827'}"></span>${name[a.platform]} @${esc(a.username)}</button>`).join('')}</div>
       ${need}${c.busy ? '<div class="ai-wait">讀取中⋯</div>' : c.err && !c.need ? `<p class="warn-line">讀不到：${esc(c.err)}</p>` : c.tab === 'ins' ? insHtml(acc) : c.tab === 'mg' ? mgHtml(acc) : cmHtml(acc)}`;
   }
-  $('#insBody').innerHTML = `<div class="chips" style="margin-bottom:12px"><button class="chip ${c.tab === 'ins' ? 'on' : ''}" data-instab="ins">📊 成效報表</button><button class="chip ${c.tab === 'cm' ? 'on' : ''}" data-instab="cm">💬 留言</button><button class="chip ${c.tab === 'mg' ? 'on' : ''}" data-instab="mg">🗂 刪除貼文</button>
-    <span style="flex:1"></span>${acc && c.tab === 'ins' ? '<button class="link" id="insRep">📄 每月報告</button>' : ''}${acc && !c.busy ? '<button class="link" id="insRefresh">🔄 重新整理</button>' : ''}</div>${body}`;
+  $('#insBody').innerHTML = `<div class="chips" style="margin-bottom:12px"><button class="chip ${c.tab === 'ins' ? 'on' : ''}" data-instab="ins">📊 成效報表</button><button class="chip ${c.tab === 'cm' ? 'on' : ''}" data-instab="cm">💬 留言</button><button class="chip ${c.tab === 'mg' ? 'on' : ''}" data-instab="mg">🗂 刪除貼文</button><button class="chip ${c.tab === 'lk' ? 'on' : ''}" data-instab="lk">🔗 連結點擊</button>
+    <span style="flex:1"></span>${acc && c.tab === 'ins' ? '<button class="link" id="insRep">📄 每月報告</button>' : ''}${(acc || c.tab === 'lk') && !c.busy ? '<button class="link" id="insRefresh">🔄 重新整理</button>' : ''}</div>${body}`;
   const box = $('#insBody');
   box.querySelectorAll('[data-instab]').forEach(b => b.onclick = () => { c.tab = b.dataset.instab; c.err = ''; c.need = false; renderIns(); insLoad(); });
   box.querySelectorAll('[data-insacc]').forEach(b => b.onclick = () => { c.acc = S.insAcc = b.dataset.insacc; save(); c.err = ''; c.need = false; renderIns(); insLoad(); });
@@ -6734,7 +6858,7 @@ function renderIns() {
   if ($('#insLink')) $('#insLink').onclick = () => { closeIns(); openAuto(); };
   if ($('#insRefresh')) $('#insRefresh').onclick = () => insLoad(true);
   if ($('#insRep')) $('#insRep').onclick = () => { const a = c.acc; closeIns(); openReport(a); };
-  if (c.tab === 'ins') insBind(acc); else if (c.tab === 'mg') mgBind(acc); else { cmBind(acc); if (cmNew[acc.id]) cmMarkSeen(acc.id); }
+  if (c.tab === 'lk') lkTabBind(); else if (c.tab === 'ins') insBind(acc); else if (c.tab === 'mg') mgBind(acc); else { cmBind(acc); if (cmNew[acc.id]) cmMarkSeen(acc.id); }
 }
 // 每週成效摘要：最近 7 天發的貼文跟再前 7 天比；AI 給下週建議（算 1 次）
 function insWeek(ps, now = Date.now()) {
@@ -6936,6 +7060,8 @@ function renderIdeas() {
     <div class="row" style="margin-top:8px;justify-content:space-between"><button id="ideaAddFile">📎 加圖片、影片</button><button class="primary" id="ideaSave">存進暫存區</button></div>
     <div class="row" style="margin-top:10px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="ideaAi">✨ AI 依爆款出題</button><span class="hint-s grow">看你互動最好的貼文，想 10 個同類型的題目（用 1 次 AI）</span></div>
     ${museReady() ? '<div class="row" style="margin-top:8px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="ideaNews">📰 結合近期話題</button><span class="hint-s grow">AI 上網找台灣最近的新聞、天氣、節日，想 8 個跟你有關的題目（用 1 次 AI）</span></div>' : ''}
+    <div class="row" style="margin-top:8px;gap:10px;align-items:center;flex-wrap:wrap"><button class="ai-btn" id="ideaRival">👀 看同業怎麼做</button><span class="hint-s grow">放同業貼文的截圖，AI 看他們哪類貼文受歡迎、你可以學什麼，再幫你想題目（用 1 次 AI）</span></div>
+    ${rv ? rvHtml() : ''}
     ${list.length ? list.map(x => `<div class="idea-card">${ltHtml(x)}<div class="idea-body">
       <textarea data-ideatext="${x.id}" placeholder="（只有圖片，可以補幾個字）">${esc(x.text)}</textarea>
       <div class="row"><span class="hint-s">${new Date(x.at).getMonth() + 1}/${new Date(x.at).getDate()}${x.media.length ? `・${x.media.length} 個檔案` : ''}</span>
@@ -6947,6 +7073,8 @@ function renderIdeas() {
   $('#ideaAddFile').onclick = () => $('#ideaFile').click();
   $('#ideaAi').onclick = e => ideasAi(e.currentTarget);
   if ($('#ideaNews')) $('#ideaNews').onclick = e => ideasNews(e.currentTarget);
+  $('#ideaRival').onclick = () => { if (!rv) rv = { shots: [], name: '', busy: false, res: null }; if (rv.res) { rvClear(); rv = { shots: [], name: rv.name, busy: false, res: null }; } renderIdeas(); if (!rv.shots.length) $('#rvFile').click(); };
+  if (rv) rvBind();
   $('#ideaSave').onclick = () => {
     if (!d.text.trim() && !d.media.length) return toast('先打幾個字或加一張圖');
     (S.ideas ||= []).push({ id: uid(), text: d.text.trim(), media: d.media, at: Date.now() });
@@ -6967,6 +7095,86 @@ function renderIdeas() {
     newPost({ text: x.text, media: x.media });   // 檔案直接搬過去，不用複製
     toast('已變成貼文，可以繼續編輯');
   });
+}
+// ===== 同業觀察：Meta 不讓我們查別人的帳號，所以放截圖；網頁拼成一張給 AI 看（算 1 次）=====
+let rv = null;   // { shots: [{ url, blob }], name, busy, res }
+const RV_MAX = 4;
+function rvClear() { rv?.shots.forEach(x => URL.revokeObjectURL(x.url)); }
+function rvAdd(files) {
+  if (!rv) return;
+  const imgs = [...files].filter(f => /^image\//.test(f.type));
+  if (!imgs.length) return toast('要放圖片（截圖）');
+  for (const f of imgs) { if (rv.shots.length >= RV_MAX) { toast(`最多 ${RV_MAX} 張，太多張 AI 會看不清楚`); break; } rv.shots.push({ url: URL.createObjectURL(f), blob: f }); }
+  renderIdeas();
+}
+function rvHtml() {
+  const r = rv.res, nm = esc(rv.name.trim());
+  if (r) return `<div class="rv-box">
+    ${r.sum.length ? `<h4>📋 ${nm ? nm + ' 的' : '他們的'}經營重點</h4><ul>${r.sum.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${r.good.length ? `<h4>🏆 表現比較好的</h4><ul>${r.good.map(x => `<li><b>${esc(x.what)}</b>：${esc(x.why)}</li>`).join('')}</ul>` : ''}
+    ${r.learn.length ? `<h4>💡 你可以學的</h4><ul>${r.learn.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${r.ideas.length ? `<h4>✍️ 幫你想的題目</h4><ul>${r.ideas.map(x => `<li><b>${esc(x.t)}</b>${x.hook ? `<br><span class="hint-s">${esc(x.hook)}</span>` : ''}</li>`).join('')}</ul>` : ''}
+    <div class="row" style="margin-top:10px;justify-content:flex-end;gap:8px"><button class="link" id="rvClose">關閉</button>${r.ideas.length || r.sum.length ? '<button class="primary" id="rvKeep">全部存進靈感暫存</button>' : ''}</div></div>`;
+  return `<div class="rv-box">
+    <b>👀 看同業怎麼做</b>
+    <p class="hint-s" style="margin:4px 0 0">截圖要看得到貼文內容和按讚數；個人頁的貼文格子、單篇貼文都可以。最多 ${RV_MAX} 張，也可以直接貼上（Ctrl+V）。</p>
+    <div class="rv-shots">${rv.shots.map((x, i) => `<div><img src="${x.url}" alt=""><button data-rvdel="${i}" title="拿掉">✕</button></div>`).join('')}
+      ${rv.shots.length < RV_MAX ? '<button id="rvAddShot" style="height:110px;min-width:90px">＋ 加截圖</button>' : ''}</div>
+    <input id="rvName" placeholder="同業名稱（可不填），例如 @woodhome" value="${nm}" maxlength="60">
+    <div class="row" style="margin-top:8px;justify-content:flex-end;gap:8px"><button class="link" id="rvClose">取消</button><button class="primary" id="rvGo" ${rv.shots.length && !rv.busy ? '' : 'disabled'}>${rv.busy ? 'AI 看截圖中⋯（約 20 秒）' : '開始分析'}</button></div></div>`;
+}
+function rvBind() {
+  const box = $('#ideaBody');
+  if ($('#rvName')) $('#rvName').oninput = e => { rv.name = e.target.value; };
+  if ($('#rvAddShot')) $('#rvAddShot').onclick = () => $('#rvFile').click();
+  box.querySelectorAll('[data-rvdel]').forEach(b => b.onclick = () => { const [x] = rv.shots.splice(+b.dataset.rvdel, 1); URL.revokeObjectURL(x.url); renderIdeas(); });
+  if ($('#rvClose')) $('#rvClose').onclick = () => { rvClear(); rv = null; renderIdeas(); };
+  if ($('#rvGo')) $('#rvGo').onclick = rvAnalyze;
+  if ($('#rvKeep')) $('#rvKeep').onclick = rvKeep;
+}
+$('#rvFile').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; rvAdd(fs); };
+$('#ideaModal').addEventListener('paste', e => {
+  if (!rv || rv.res || e.defaultPrevented) return;
+  const fs = [...(e.clipboardData?.files || [])]; if (!fs.length) return;
+  e.preventDefault(); rvAdd(fs);
+});
+// 截圖照原本比例排（不裁切，字才看得清楚）：1～2 張並排，3～4 張排兩排
+async function rvCollage(blobs) {
+  const bmps = await Promise.all(blobs.map(b => createImageBitmap(b)));
+  const n = bmps.length, cols = n === 1 ? 1 : 2, W = n === 1 ? 1100 : 760, GAP = 10, MAXH = 1700;
+  const cells = bmps.map(b => { let w = W, h = b.height * W / b.width; if (h > MAXH) { w = w * MAXH / h; h = MAXH; } return { b, w, h }; });
+  const rows = [];
+  for (let i = 0; i < n; i += cols) rows.push(cells.slice(i, i + cols));
+  const cv = document.createElement('canvas');
+  cv.width = cols * W + (cols - 1) * GAP; cv.height = rows.reduce((s, r) => s + Math.max(...r.map(c => c.h)), 0) + (rows.length - 1) * GAP;
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  let y = 0;
+  for (const r of rows) { r.forEach((c, k) => g.drawImage(c.b, k * (W + GAP) + (W - c.w) / 2, y, c.w, c.h)); y += Math.max(...r.map(c => c.h)) + GAP; }
+  bmps.forEach(b => b.close());
+  let q = 0.85, out = cv.toDataURL('image/jpeg', q);
+  while (out.length > 2.8e6 && q > 0.45) { q -= 0.15; out = cv.toDataURL('image/jpeg', q); }
+  return out;
+}
+async function rvAnalyze() {
+  const c = rv; if (!c?.shots.length || c.busy) return;
+  c.busy = true; renderIdeas();
+  try {
+    const image = await rvCollage(c.shots.map(x => x.blob));
+    const r = await fetch(API + '/ai/rival', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image, n: c.shots.length, name: c.name.trim(), brand: S.brand || S.about || '', have: (S.ideas || []).map(x => (x.text || '').split('\n')[0]).filter(Boolean) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `伺服器回應 ${r.status}`);
+    c.res = j;
+    logRemote('trace', `同業觀察 ${c.shots.length} 張、${j.ideas?.length || 0} 個題目`);
+  } catch (e) { alert('AI 沒看完：' + (e.message === 'Failed to fetch' ? '連不上 AI，請檢查網路' : e.message)); }
+  c.busy = false;
+  if (rv === c && $('#ideaModal').classList.contains('open')) renderIdeas();
+}
+function rvKeep() {
+  const r = rv.res, nm = rv.name.trim(), tag = `👀 參考同業${nm ? '：' + nm : ''}`, at = Date.now();
+  const sum = [`👀 同業觀察${nm ? '：' + nm : ''}`, r.sum.length && '經營重點：' + r.sum.join('；'), r.good.length && '表現好的：' + r.good.map(x => `${x.what}（${x.why}）`).join('；'), r.learn.length && '可以學：' + r.learn.join('；')].filter(Boolean).join('\n');
+  (S.ideas ||= []).push({ id: uid(), text: sum, media: [], at, ai: true }, ...r.ideas.map((x, i) => ({ id: uid(), text: [x.t, x.hook, tag].filter(Boolean).join('\n'), media: [], at: at - 1 - i, ai: true })));
+  rvClear(); rv = null; save(); renderIdeas(); renderList(); if (!active()) renderHome();
+  toast(`已存進靈感暫存區：觀察重點＋${r.ideas.length} 個題目`);
 }
 $('#ideaFile').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; ideaDraft.media.push(...await ideaKeep(fs)); renderIdeas(); };
 
