@@ -1698,6 +1698,7 @@ function renderHome() {
       <div class="ht-group"><span class="ht-label">做內容</span><div class="ht-row"><button id="homeIdeas"><i>💡</i>靈感暫存${(S.ideas || []).length ? `<small>${S.ideas.length}</small>` : ''}</button><button id="homeUn"><i>📝</i>未完成${un.length ? `<small>${un.length}</small>` : ''}</button><button id="homeBk"><i>📦</i>一次排多則</button><button id="homeLib"><i>🖼</i>素材庫${(S.lib || []).length ? `<small>${S.lib.length}</small>` : ''}</button><button id="homeEg"><i>♻️</i>常青輪播${S.eg?.on ? '<small>開</small>' : ''}</button></div></div>
       <div class="ht-group"><span class="ht-label">看成效</span><div class="ht-row"><button data-hins="ins"><i>📊</i>成效報表</button><button id="homeReport"><i>📄</i>每月報告</button><button data-hins="cm"><i>💬</i>留言${cmTotal() ? `<small>${cmTotal()}</small>` : ''}</button></div></div>
       <div class="ht-group"><span class="ht-label">整理</span><div class="ht-row"><button data-hins="mg"><i>🗂</i>刪除已發布</button><button id="homeClear" ${S.posts.length ? '' : 'disabled'}><i>🧹</i>整理清單</button></div></div>
+      <div class="ht-group"><span class="ht-label">其他 AI</span><div class="ht-row"><button data-hurl="https://chatgpt.com/"><i>💬</i>ChatGPT</button><button data-hurl="https://muse.ai/"><i>🤖</i>Meta Muse</button></div></div>
     </div>
     <div class="home-tabs"><button class="chip ${cal ? '' : 'on'}" data-hview="list">📋 清單</button><button class="chip ${cal ? 'on' : ''}" data-hview="cal">📅 月曆</button>
       <span class="grow"></span>${S.slots?.length ? `<span class="hint-s">📌 下一個固定時段：${esc(fmtTime(nextSlots(1)[0]))}</span>` : ''}</div>
@@ -1718,6 +1719,7 @@ function renderHome() {
   $('#homeUn').onclick = () => openUn(un, item);
   $('#homeBk').onclick = openBk;
   $('#homeLib').onclick = () => openLib();
+  document.querySelectorAll('[data-hurl]').forEach(b => b.onclick = () => window.open(b.dataset.hurl, '_blank', 'noopener'));
   $('#homeEg').onclick = openEg;
   wkBind();
   if ($('#homeCmOk')) $('#homeCmOk').onclick = () => { Object.keys(cmNew).forEach(cmMarkSeen); renderHome(); };
@@ -2481,7 +2483,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1213";
+const APP_VERSION = "v1214";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
