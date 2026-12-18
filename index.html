@@ -1378,6 +1378,14 @@ function settingsHtml(p) {
   return phoneNote(postTargets(p)) + verRows(p, types.filter(t => !/story$/.test(t)).map(t => platformOf(t)?.id)) + types.map(t => `<div class="set-row" style="flex-wrap:nowrap"><span class="dot" style="background:${TYPES[t].color}"></span><span class="hint-s" style="color:var(--ink)">${MANUAL_TIP[t]}</span>${/story$/.test(t) && p.media.length ? `<button class="link" data-seopen style="color:var(--accent)">🎨 編輯限動畫面${p.storyEdit?.done ? ' ✓' : ''}</button><button class="link" data-spopen style="color:var(--accent)">👁 預覽</button>` : ''}${t === 'threads' ? '<button class="link" data-thopen style="color:var(--accent)">👁 預覽</button>' : t === 'ig' && postMedia(p).length ? '<button class="link" data-ppopen style="color:var(--accent)">👁 預覽</button>' : ''}</div>`).join('');
 }
 // 下拉選單：功能類似的按鈕收在一起，每一項附一行說明
+function extAi(p, which) {
+  const t = (p.text || '').trim();
+  const ask = t ? '幫我把這篇社群貼文改得更吸引人，用台灣繁體中文，給我 3 個版本：\n\n' + t : '幫我寫一篇社群貼文，用台灣繁體中文，主題是：';
+  const gpt = which === 'gpt', short = ask.length <= 1500;
+  window.open(gpt && short ? 'https://chatgpt.com/?q=' + encodeURIComponent(ask) : gpt ? 'https://chatgpt.com/' : 'https://muse.ai/', '_blank', 'noopener');
+  if (gpt && short) return;
+  navigator.clipboard.writeText(ask).then(() => toast('已複製文字，到 ' + (gpt ? 'ChatGPT' : 'Muse') + ' 貼上就好'), () => {});
+}
 const mnIt = (attrs, title, desc) => `<button type="button" class="mn-it" ${attrs}><b>${title}</b><small>${desc}</small></button>`;
 const menuHtml = (label, items, foot = '') => `<span class="mn"><button type="button" class="ai-btn" data-menu>${label} ▾</button><span class="mn-pop">${items}${foot}</span></span>`;
 document.addEventListener('click', e => {
@@ -1465,7 +1473,9 @@ function renderEditor() {
   ${story ? '' : `<div class="card">
     <h2>文字 <span class="tool-row">${menuHtml('✨ AI 寫文案',
       mnIt('id="aiOpen"', '✨ AI 幫我寫', '告訴 AI 主題，寫出幾種風格讓你挑') +
-      mnIt('id="aiLook" hidden', '📷 看照片寫', 'AI 看你加的照片，幫你寫文案'))}${menuHtml('📋 範本・標籤',
+      mnIt('id="aiLook" hidden', '📷 看照片寫', 'AI 看你加的照片，幫你寫文案') +
+      mnIt('data-extai="gpt"', '💬 帶去 ChatGPT', '開 ChatGPT，自動帶入這篇文字請它幫忙改') +
+      mnIt('data-extai="muse"', '🤖 帶去 Meta Muse', '複製這篇文字，開 Muse 貼上就能問'))}${menuHtml('📋 範本・標籤',
       mnIt('id="tplOpen"', '📋 套用範本', '用存好的固定格式（店名、營業時間、地址⋯）') +
       mnIt('id="tagOpen"', '# 加標籤', '插入常用的 #主題標籤'))}</span></h2>
     <textarea id="text" placeholder="要發的文字⋯">${esc(p.text)}</textarea>
@@ -1569,6 +1579,7 @@ function renderEditor() {
     renderThumbs();
     if ($('#text')) {
     $('#aiOpen').onclick = () => openAi(p);
+    document.querySelectorAll('[data-extai]').forEach(b => b.onclick = () => extAi(p, b.dataset.extai));
     $('#tagOpen').onclick = () => openTags(p);
     $('#tplOpen').onclick = () => openTpl(p);
     bindTplLeft(p);
@@ -2470,7 +2481,7 @@ const AUTO_KINDS = [
 let session = '', autoAccounts = [];
 let serverErr = '';   // 讀不到伺服器排程狀態時的原因
 // 出錯時記一筆到伺服器，方便查原因（只記錯誤訊息和瀏覽器，不含貼文內容）
-const APP_VERSION = "v1212";
+const APP_VERSION = "v1213";
 window.addEventListener('error', e => logRemote('error', `${e.message} @${(e.filename || '').split('/').pop()}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e => logRemote('error', 'promise: ' + (e.reason?.message || e.reason)));
 function logRemote(where, msg) {
